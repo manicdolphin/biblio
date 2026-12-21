@@ -22,7 +22,15 @@
     get W() { return this.host.clientWidth; }
     get H() { return this.host.clientHeight; }
     get cols() { return this.paged && S().spread !== 'off' && this.W > this.H && this.W >= 720 ? 2 : 1; }
-    get margin() { return Math.max(14, Math.round(this.W / this.cols * MARGINS[S().margin == null ? 1 : S().margin])); }
+    get margin() {
+      const base = Math.max(14, Math.round(this.W / this.cols * MARGINS[S().margin == null ? 1 : S().margin]));
+      // keep lines to a comfortable book measure (~70 characters) on tablets and big screens
+      const maxCol = Math.round(16 * (S().size || 100) / 100 * 33);
+      const cols = this.cols;
+      if (cols === 1 && this.W - 2 * base > maxCol) return Math.round((this.W - maxCol) / 2);
+      if (cols === 2 && (this.W - 4 * base) / 2 > maxCol) return Math.round((this.W - 2 * maxCol) / 4);
+      return base;
+    }
     get se() { return this.doc && (this.doc.scrollingElement || this.doc.documentElement); }
 
     // ------------------------------------------------------------ loading
