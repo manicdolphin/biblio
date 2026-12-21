@@ -49,7 +49,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         }
     }
 
-    private fun js(code: String) = main.post { web.evaluateJavascript(code, null) }
+    private fun js(code: String) { main.post { web.evaluateJavascript(code, null) } }
 
     private fun dispatch(m: String, a: JSONObject): Any? = when (m) {
         "hasAccess" -> Environment.isExternalStorageManager()
