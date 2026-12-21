@@ -64,6 +64,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         "http" -> http(a.getString("url"), a.optBoolean("binary", false))
         "epubWrite" -> epubWrite(File(a.getString("path")), a.getJSONArray("files"))
         "move" -> move(File(a.getString("from")), File(a.getString("to")))
+        "delete" -> { val f = File(a.getString("path")); if (f.exists() && !f.delete()) throw IOException("Could not delete ${f.name}"); true }
         "rmdirIfEmpty" -> { var d: File? = File(a.getString("path")); val stop = a.optString("stopAt", ""); while (d != null && d.absolutePath != stop && d.isDirectory && (d.list()?.isEmpty() == true)) { d.delete(); d = d.parentFile }; true }
         "openUrl" -> { val u = a.getString("url"); main.post { act.openExternal(u) }; true }
         "processText" -> processText(a.getString("text"))
@@ -126,7 +127,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
                 val list = d.listFiles() ?: continue
                 for (f in list) {
                     if (skipHidden && f.name.startsWith(".")) continue
-                    if (f.isDirectory) { if (f.absolutePath != androidDir) stack.addLast(f) }
+                    if (f.isDirectory) { if (f.absolutePath != androidDir && f.name != ".BiblioBin") stack.addLast(f) }
                     else if (isBook(f.name) && seen.add(f.absolutePath)) out.put(JSONArray().put(f.absolutePath).put(f.length()).put(f.lastModified()))
                 }
             }

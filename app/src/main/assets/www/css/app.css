@@ -312,3 +312,7 @@ body.reading #libView { visibility: hidden; }
 .chip.tok { font-family: var(--mono); font-size: 12px; }
 .errlist { display: flex; flex-direction: column; gap: 4px; }
 .shelves { margin-top: 18px; } .continue + .shelves .shelf:first-child .grid, .continue + .shelves .shelf:first-child .rows { margin-top: 4px; }
+.btn.danger-ghost { background: transparent; border-color: rgba(240,100,100,.45); color: var(--err); }
+.sheet-foot .btn.left { margin-right: auto; }
+.binlist { display: flex; flex-direction: column; }
+.binrow { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); }

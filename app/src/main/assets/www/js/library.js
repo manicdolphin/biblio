@@ -91,6 +91,54 @@
 
     async update(b) { this.books.set(b.p, b); await DB.put('books', b); },
 
+    // ---------------------------------------------------------------- bin: deleted books wait here until emptied
+    binDir(p) { const root = settings.folders.find(f => p.startsWith(f + '/')) || Core.dirName(p); return root + '/.BiblioBin'; },
+    async binRead(dir) { try { return JSON.parse(await Native.call('readText', { path: dir + '/bin.json' })).items || []; } catch (e) { return []; } },
+    async binWrite(dir, items) { await Native.call('writeText', { path: dir + '/bin.json', text: JSON.stringify({ items }, null, 1) }); await Native.call('writeText', { path: dir + '/.nomedia', text: '' }).catch(() => {}); },
+    async deleteBook(b) {
+      if (!(await confirmBox('Delete this book?', `“${b.title}” (${Core.baseName(b.p)}) goes to Biblio’s bin. You can restore it from Library settings → Bin until the bin is emptied.`, 'Delete', true))) return false;
+      if (window.Reader && Reader.entry && Reader.entry.p === b.p) await Reader.close();
+      const dir = this.binDir(b.p);
+      const to = `${dir}/${Date.now().toString(36)}-${Core.baseName(b.p)}`;
+      await Native.call('move', { from: b.p, to });
+      const pos = await DB.get('pos', b.p);
+      const items = await this.binRead(dir);
+      items.unshift({ from: b.p, bin: to, t: Date.now(), title: b.title, author: b.author || '', size: b.size, kind: b.kind, pos: pos || null });
+      await this.binWrite(dir, items);
+      this.books.delete(b.p); this.pos.delete(b.p); this.urls.delete(b.p);
+      await DB.del('books', b.p); await DB.del('covers', b.p); await DB.del('pos', b.p);
+      const root = settings.folders.find(f => b.p.startsWith(f + '/')) || '';
+      Native.call('rmdirIfEmpty', { path: Core.dirName(b.p), stopAt: root }).catch(() => {});
+      this.render();
+      toast('Moved to the bin', 'ok');
+      return true;
+    },
+    async binSheet() {
+      const dirs = settings.folders.map(f => f + '/.BiblioBin');
+      const all = [];
+      for (const d of dirs) (await this.binRead(d)).forEach(it => all.push(Object.assign({ dir: d }, it)));
+      all.sort((a, b) => b.t - a.t);
+      const total = all.reduce((a, x) => a + (x.size || 0), 0);
+      const s = sheet('Bin', [
+        all.length ? h('p.muted.small', null, `${all.length} book${all.length > 1 ? 's' : ''} · ${Core.fmtSize(total)}. Restore puts a book back where it was, with its reading position.`) : h('p.muted', null, 'The bin is empty.'),
+        h('div.binlist', null, all.map(it => h('div.binrow', null,
+          h('div.grow', null, h('div.bt', null, it.title), h('div.ba', null, [it.author, Core.baseName(it.from), new Date(it.t).toLocaleDateString()].filter(Boolean).join(' · '))),
+          btn('Restore', async () => {
+            try {
+              await Native.call('move', { from: it.bin, to: it.from });
+              if (it.pos) { await DB.put('pos', it.pos, it.from); this.pos.set(it.from, it.pos); }
+              await this.binWrite(it.dir, (await this.binRead(it.dir)).filter(x => x.bin !== it.bin));
+              s.close(); toast('Restored', 'ok'); await this.scan(true); this.binSheet();
+            } catch (e) { toast('Could not restore: ' + e.message, 'err', 5000); }
+          }, { cls: 'small', icon: 'undo' }))))
+      ], all.length ? [btn('Empty bin', async () => {
+        if (!(await confirmBox('Empty the bin?', `${all.length} book file${all.length > 1 ? 's' : ''} (${Core.fmtSize(total)}) will be deleted permanently. This cannot be undone.`, 'Delete for ever', true))) return;
+        for (const it of all) await Native.call('delete', { path: it.bin }).catch(() => {});
+        for (const d of dirs) await this.binWrite(d, []).catch(() => {});
+        s.close(); toast('Bin emptied', 'ok');
+      }, { cls: 'danger', icon: 'trash' })] : null, { small: true });
+    },
+
     // rename / move a book file, carrying its cover, position and bookmarks to the new path
     async moveBook(b, to) {
       const from = b.p;
@@ -236,6 +284,7 @@
         b.description ? h('p.desc', null, b.description) : null,
         b.err ? h('p.err', null, b.err) : null
       ], [
+        btn('Delete', async () => { if (await this.deleteBook(b)) s.close(); }, { icon: 'trash', cls: 'danger-ghost' }),
         btn('Edit', () => { s.close(); Meta.edit(b); }, { icon: 'edit' }),
         st !== 'finished' ? btn('Mark as finished', async () => { const rec = Object.assign({}, r || {}, { pct: r ? r.pct : 1, finished: Date.now(), t: Date.now() }); await DB.put('pos', rec, b.p); this.pos.set(b.p, rec); s.close(); this.render(); }, { icon: 'check' }) : null,
         st !== 'unread' ? btn('Reset progress', async () => { if (!(await confirmBox('Reset progress?', 'Your place and bookmarks in this book will be cleared.', 'Reset', true))) return; await DB.del('pos', b.p); this.pos.delete(b.p); s.close(); this.render(); }, { icon: 'undo' }) : null,
@@ -265,6 +314,7 @@
         h('p.muted.small', null, `${this.books.size} books · ${[...this.books.values()].filter(b => b.kind === 'epub').length} EPUB · ${[...this.books.values()].filter(b => b.kind === 'pdf').length} PDF`),
         btn('Rename & organise files…', () => { UI.topSheet().close(); Meta.organise(this.visible()); }, { icon: 'rename' }),
         h('p.muted.small', null, 'Renames the books currently shown (after any search or filter) using a naming pattern, optionally into Author / Series folders.'),
+        btn('Bin…', () => { UI.topSheet().close(); this.binSheet(); }, { icon: 'trash' }),
         btn('Re-read all books', async () => { this.books.forEach(b => { b.mtime = -1; }); UI.topSheet().close(); await this.scan(); }, { icon: 'refresh' }),
         h('p.muted.small', null, 'Biblio 1.0 · reads EPUB 2/3 and PDF. Dictionary look-ups use the Free Dictionary API and Wiktionary; read-aloud uses your phone’s text-to-speech voices.'));
       draw();

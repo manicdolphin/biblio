@@ -233,7 +233,7 @@
       field('Description', F.description),
       h('label.ck', null, renameCk, ' Rename the file to match'), renameL,
       epub ? h('p.muted.small', null, 'Details and cover are saved into the EPUB file, so other apps and calibre see them too. A copy of the previous file is kept.') : h('p.muted.small', null, 'PDF details are kept in Biblio’s library; the PDF file itself is not changed.')
-    ], [btn('Cancel', () => s.close()), btn('Save', async () => {
+    ], [btn('Delete', async () => { if (await Library.deleteBook(b)) s.close(); }, { icon: 'trash', cls: 'danger-ghost left' }), btn('Cancel', () => s.close()), btn('Save', async () => {
       const v = values();
       if (!v.title) { toast('A title is needed', 'err'); return; }
       settings.renameOnSave = renameCk.checked; saveSettings();

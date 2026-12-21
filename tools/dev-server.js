@@ -106,7 +106,7 @@ const methods = {
     const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       if (skipHidden && e.name.startsWith('.')) continue;
       const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p); else if (/\.(epub|pdf)$/i.test(e.name) && !seen.has(p)) { seen.add(p); const s = fs.statSync(p); out.push([p, s.size, Math.floor(s.mtimeMs)]); }
+      if (e.isDirectory()) { if (e.name !== '.BiblioBin') walk(p); } else if (/\.(epub|pdf)$/i.test(e.name) && !seen.has(p)) { seen.add(p); const s = fs.statSync(p); out.push([p, s.size, Math.floor(s.mtimeMs)]); }
     } };
     folders.forEach(f => { try { walk(f); } catch (e) { /* missing */ } });
     return out;
@@ -127,6 +127,9 @@ const methods = {
   share: ({ text }) => { console.log('[share]', text); return true; },
   immersive: () => true, keepAwake: () => true, volumeKeys: () => true, brightness: () => true,
   pdfInfo: ({ path: p }) => pdfInfo(p),
+  delete: ({ path: p }) => { if (fs.existsSync(p)) fs.unlinkSync(p); return true; },
+  readText: ({ path: p }) => fs.readFileSync(p, 'utf8'),
+  writeText: ({ path: p, text }) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return true; },
   move: ({ from, to }) => { if (fs.existsSync(to) && from.toLowerCase() !== to.toLowerCase()) throw new Error(path.basename(to) + ' already exists'); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); const st = fs.statSync(to); return { size: st.size, mtime: Math.floor(st.mtimeMs) }; },
   rmdirIfEmpty: ({ path: d, stopAt }) => { while (d && d !== stopAt && d.startsWith(stopAt) && fs.existsSync(d) && !fs.readdirSync(d).length) { fs.rmdirSync(d); d = path.dirname(d); } return true; },
   epubWrite: ({ path: p, files }) => {
