@@ -61,7 +61,10 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         "stat" -> { val f = File(a.getString("path")); JSONObject().put("exists", f.exists()).put("size", f.length()).put("mtime", f.lastModified()) }
         "readText" -> File(a.getString("path")).readText()
         "writeText" -> { val f = File(a.getString("path")); f.parentFile?.mkdirs(); f.writeText(a.getString("text")); true }
-        "http" -> http(a.getString("url"))
+        "http" -> http(a.getString("url"), a.optBoolean("binary", false))
+        "epubWrite" -> epubWrite(File(a.getString("path")), a.getJSONArray("files"))
+        "move" -> move(File(a.getString("from")), File(a.getString("to")))
+        "rmdirIfEmpty" -> { var d: File? = File(a.getString("path")); val stop = a.optString("stopAt", ""); while (d != null && d.absolutePath != stop && d.isDirectory && (d.list()?.isEmpty() == true)) { d.delete(); d = d.parentFile }; true }
         "openUrl" -> { val u = a.getString("url"); main.post { act.openExternal(u) }; true }
         "processText" -> processText(a.getString("text"))
         "share" -> { val t = a.getString("text"); main.post { act.share(t) }; true }
@@ -131,7 +134,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         return out
     }
 
-    private fun http(url: String): JSONObject {
+    private fun http(url: String, binary: Boolean): JSONObject {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 12000
@@ -139,9 +142,60 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
             conn.setRequestProperty("User-Agent", "Biblio/1.0 (Android e-book reader; https://github.com/manicdolphin/biblio)")
             val code = conn.responseCode
             val stream = if (code >= 400) conn.errorStream else conn.inputStream
-            val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
-            return JSONObject().put("status", code).put("text", text)
+            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val o = JSONObject().put("status", code).put("type", conn.contentType ?: "")
+            return if (binary) o.put("b64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)) else o.put("text", bytes.toString(Charsets.UTF_8))
         } finally { conn.disconnect() }
+    }
+
+    /**
+     * Rewrites an EPUB with some entries replaced or added: files = [{name, text | b64}].
+     * mimetype stays first and uncompressed; a copy of the original is kept in the app's backups folder.
+     */
+    private fun epubWrite(f: File, files: JSONArray): JSONObject {
+        val repl = HashMap<String, ByteArray>()
+        for (i in 0 until files.length()) {
+            val o = files.getJSONObject(i)
+            repl[o.getString("name")] = if (o.has("b64")) android.util.Base64.decode(o.getString("b64"), android.util.Base64.DEFAULT) else o.getString("text").toByteArray(Charsets.UTF_8)
+        }
+        val tmp = File(f.parentFile, "." + f.name + ".bibtmp")
+        java.util.zip.ZipFile(f).use { zin ->
+            java.util.zip.ZipOutputStream(java.io.FileOutputStream(tmp)).use { zout ->
+                fun put(name: String, data: ByteArray, stored: Boolean) {
+                    val e = java.util.zip.ZipEntry(name)
+                    if (stored) { val crc = java.util.zip.CRC32(); crc.update(data); e.method = java.util.zip.ZipEntry.STORED; e.size = data.size.toLong(); e.compressedSize = data.size.toLong(); e.crc = crc.value }
+                    zout.putNextEntry(e); zout.write(data); zout.closeEntry()
+                }
+                val mt = zin.getEntry("mimetype")
+                put("mimetype", mt?.let { e -> zin.getInputStream(e).use { it.readBytes() } } ?: "application/epub+zip".toByteArray(), true)
+                for (e in zin.entries()) {
+                    if (e.name == "mimetype" || e.isDirectory) continue
+                    val data = repl.remove(e.name) ?: zin.getInputStream(e).use { it.readBytes() }
+                    put(e.name, data, false)
+                }
+                for ((name, data) in repl) put(name, data, false)
+            }
+        }
+        // keep the previous version (last 30) in case something goes wrong
+        val bdir = File(act.filesDir, "backups"); bdir.mkdirs()
+        f.copyTo(File(bdir, "${System.currentTimeMillis()}-${f.name}"), overwrite = true)
+        bdir.listFiles()?.sortedByDescending { it.name }?.drop(30)?.forEach { it.delete() }
+        if (!f.delete() || !tmp.renameTo(f)) { tmp.delete(); throw IOException("Could not replace ${f.name}") }
+        return JSONObject().put("size", f.length()).put("mtime", f.lastModified())
+    }
+
+    private fun move(from: File, to: File): JSONObject {
+        if (!from.isFile) throw IOException("File not found: ${from.name}")
+        val caseOnly = from.absolutePath != to.absolutePath && from.absolutePath.equals(to.absolutePath, ignoreCase = true)
+        if (to.exists() && !caseOnly) throw IOException("${to.name} already exists")
+        to.parentFile?.mkdirs()
+        if (caseOnly) { val t = File(from.parentFile, from.name + ".bibcase"); if (!from.renameTo(t) || !t.renameTo(to)) throw IOException("Rename failed") }
+        else if (!from.renameTo(to)) {
+            from.copyTo(to)
+            if (to.length() != from.length()) { to.delete(); throw IOException("Copy failed") }
+            from.delete()
+        }
+        return JSONObject().put("size", to.length()).put("mtime", to.lastModified())
     }
 
     /** Hands a word to installed dictionary / translate apps ("Process text" targets). */

@@ -52,6 +52,31 @@ function zipRead(file, name) {
 const MIME = { xhtml: 'application/xhtml+xml', html: 'text/html', htm: 'text/html', css: 'text/css', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml', xml: 'application/xml', opf: 'application/xml', ncx: 'application/xml', js: 'text/javascript', ttf: 'font/ttf', otf: 'font/otf', woff: 'font/woff', woff2: 'font/woff2', json: 'application/json', pdf: 'application/pdf', epub: 'application/epub+zip' };
 const mimeOf = n => MIME[(n.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
 
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+// write a zip: entries [{name, data, stored}]
+function zipWrite(file, entries) {
+  const parts = [], central = []; let off = 0;
+  for (const e of entries) {
+    const name = Buffer.from(e.name, 'utf8'), data = e.stored ? e.data : zlib.deflateRawSync(e.data), crc = crc32(e.data);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6); lh.writeUInt16LE(e.stored ? 0 : 8, 8); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(e.data.length, 22); lh.writeUInt16LE(name.length, 26);
+    parts.push(lh, name, data);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0800, 8); ch.writeUInt16LE(e.stored ? 0 : 8, 10); ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(e.data.length, 24); ch.writeUInt16LE(name.length, 28); ch.writeUInt32LE(off, 42);
+    central.push(ch, name);
+    off += 30 + name.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  fs.writeFileSync(file, Buffer.concat([...parts, cd, end]));
+}
+// a tiny solid-colour PNG for fake cover downloads
+function png(w, h, rgb) {
+  const raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = rgb[0]; raw[o + 1] = rgb[1]; raw[o + 2] = rgb[2]; }
+  const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc32(td)); return Buffer.concat([l, td, c]); };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
 // ---------------------------------------------------------------- pdf (poppler)
 const pdfCache = new Map();
 function pdfInfo(file) {
@@ -88,8 +113,11 @@ const methods = {
   },
   exists: ({ paths }) => paths.map(p => fs.existsSync(p)),
   launchPath: () => { const p = launch; launch = ''; return p; },
-  http: ({ url }) => {
-    // offline stand-in for the dictionary API
+  http: ({ url, binary }) => {
+    // offline stand-ins for the online services
+    if (binary) return { status: 200, type: 'image/png', b64: png(400, 600, /openlibrary/.test(url) ? [200, 120, 40] : [40, 120, 200]).toString('base64') };
+    if (/googleapis\.com\/books/.test(url)) return { status: 200, text: JSON.stringify({ items: [{ volumeInfo: { title: 'The River Fox', subtitle: 'A Novel', authors: ['Anna Whitfield'], publisher: 'Riverside Books', publishedDate: '2018-03-02', language: 'en', description: '<p>A fox, a <b>river</b> and a long summer.</p>', categories: ['Fiction', 'Nature'], industryIdentifiers: [{ type: 'ISBN_13', identifier: '9780000000017' }], imageLinks: { thumbnail: 'http://books.google.com/books/content?id=x&printsec=frontcover&img=1&zoom=1&edge=curl' } } }] }) };
+    if (/openlibrary\.org\/search/.test(url)) return { status: 200, text: JSON.stringify({ docs: [{ title: 'The River Fox', author_name: ['Anna Whitfield'], publisher: ['Old Press'], first_publish_year: 2017, isbn: ['9780000000024'], cover_i: 12345, subject: ['Foxes', 'Rivers'] }] }) };
     const m = /entries\/en\/([^/?]+)/.exec(url);
     if (m) return { status: 200, text: JSON.stringify([{ word: decodeURIComponent(m[1]), phonetic: '/ˈtɛst/', meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: `A test definition for “${decodeURIComponent(m[1])}”.`, example: 'This is an example sentence.' }], synonyms: ['trial', 'check'] }] }]) };
     return { status: 404, text: '' };
@@ -99,6 +127,19 @@ const methods = {
   share: ({ text }) => { console.log('[share]', text); return true; },
   immersive: () => true, keepAwake: () => true, volumeKeys: () => true, brightness: () => true,
   pdfInfo: ({ path: p }) => pdfInfo(p),
+  move: ({ from, to }) => { if (fs.existsSync(to) && from.toLowerCase() !== to.toLowerCase()) throw new Error(path.basename(to) + ' already exists'); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); const st = fs.statSync(to); return { size: st.size, mtime: Math.floor(st.mtimeMs) }; },
+  rmdirIfEmpty: ({ path: d, stopAt }) => { while (d && d !== stopAt && d.startsWith(stopAt) && fs.existsSync(d) && !fs.readdirSync(d).length) { fs.rmdirSync(d); d = path.dirname(d); } return true; },
+  epubWrite: ({ path: p, files }) => {
+    const repl = new Map(files.map(f => [f.name, f.b64 != null ? Buffer.from(f.b64, 'base64') : Buffer.from(f.text, 'utf8')]));
+    const z = zipIndex(p);
+    const out = [{ name: 'mimetype', data: zipRead(p, 'mimetype') || Buffer.from('application/epub+zip'), stored: true }];
+    for (const name of z.entries.keys()) { if (name === 'mimetype' || name.endsWith('/')) continue; out.push({ name, data: repl.has(name) ? repl.get(name) : zipRead(p, name) }); repl.delete(name); }
+    for (const [name, data] of repl) out.push({ name, data });
+    fs.copyFileSync(p, p + '.bak');
+    zipWrite(p, out);
+    zipCache.delete(p);
+    const st = fs.statSync(p); return { size: st.size, mtime: Math.floor(st.mtimeMs) };
+  },
   pdfText: ({ path: p, page }) => pageText(p, page),
   pdfSearch: ({ path: p, q, max }) => {
     const info = pdfInfo(p), out = [], needle = q.toLowerCase();

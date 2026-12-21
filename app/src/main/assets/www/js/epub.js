@@ -69,6 +69,10 @@
       if (coll) { series = txt(coll); const pos = coll.id && byProp('group-position', coll.id)[0]; if (pos) seriesIndex = txt(pos); }
     }
     const desc = txt(first(md, 'description'));
+    const subjects = all(md, 'subject').map(txt).filter(Boolean);
+    const ids = all(md, 'identifier');
+    const isbnEl = ids.find(e => /isbn/i.test((e.getAttribute('opf:scheme') || e.getAttribute('scheme') || '') + ' ' + e.textContent)) || ids.find(e => /^(97[89])?\d{9}[\dX]$/i.test(txt(e).replace(/[-\s]/g, '')));
+    const isbn = isbnEl ? txt(isbnEl).replace(/^urn:isbn:/i, '').replace(/^isbn:?/i, '').trim() : '';
     return {
       title: txt(first(md, 'title')),
       authors, author: authors.join(', '),
@@ -77,7 +81,8 @@
       publisher: txt(first(md, 'publisher')),
       date: txt(first(md, 'date')),
       description: desc.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
-      series, seriesIndex: seriesIndex ? parseFloat(seriesIndex) : null
+      series, seriesIndex: seriesIndex ? parseFloat(seriesIndex) : null,
+      subjects, isbn
     };
   }
 
@@ -104,10 +109,11 @@
 
   // quick read for the library: metadata + cover path
   async function meta(book) {
-    const { opf, base } = await opfOf(book);
+    const { opf, base, opfPath } = await opfOf(book);
     const md = metadata(opf, base);
     const items = manifest(opf, base);
     md.cover = coverOf(opf, items);
+    md.opfPath = opfPath; md.base = base;
     return md;
   }
 
@@ -179,5 +185,5 @@
     return Object.assign(md, { path: book, kind: 'epub', opfPath, base, items, spine, total, toc, cover: coverOf(opf, items), url: entry => url(book, entry) });
   }
 
-  window.Epub = { open, meta, url, resolve, dirOf, b64url };
+  window.Epub = { open, meta, url, resolve, dirOf, b64url, opfOf, all, first, fetchText };
 })();

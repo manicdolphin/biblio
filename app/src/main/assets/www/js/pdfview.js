@@ -190,11 +190,12 @@
           return;
         }
         lastTap = now;
-        const x = (e.clientX - h.getBoundingClientRect().left) / this.W;
+        const rr = h.getBoundingClientRect();
+        const x = (e.clientX - rr.left) / this.W, y = (e.clientY - rr.top) / this.H;
         clearTimeout(this._tapT);
         this._tapT = setTimeout(() => {
           if (this.zoom > 1.02) { if (this.ev.tap) this.ev.tap('menu'); return; }
-          const zone = !this.paged ? 'menu' : x < 0.28 ? 'prev' : x > 0.72 ? 'next' : 'menu';
+          const zone = x > 0.86 && y < 0.1 ? 'corner' : !this.paged ? 'menu' : x < 0.28 ? 'prev' : x > 0.72 ? 'next' : 'menu';
           if (this.ev.tap) this.ev.tap(zone);
         }, this.paged ? 260 : 0);
       };

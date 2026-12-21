@@ -45,7 +45,7 @@
     events() {
       return {
         change: p => this.onChange(p),
-        tap: z => { if (this.sel) { this.clearSel(); return; } if (z === 'menu') this.setChrome(!this.chrome); else if (this.chrome) this.setChrome(false); else if (z === 'next') this.view.next(); else this.view.prev(); },
+        tap: z => { if (this.sel) { this.clearSel(); return; } if (z === 'corner') { this.toggleBookmark(); return; } if (z === 'menu') this.setChrome(!this.chrome); else if (this.chrome) this.setChrome(false); else if (z === 'next') this.view.next(); else this.view.prev(); },
         select: (text, range) => this.onSelect(text, range),
         note: (text, target) => this.note(text, target),
         jump: pos => { this.back = pos; this.renderBack(); },
@@ -69,6 +69,7 @@
         h('button.icon-btn', { type: 'button', title: 'Search in book', onclick: () => this.searchSheet() }, icon('search')),
         h('button.icon-btn', { type: 'button', title: 'Contents & bookmarks', onclick: () => this.tocSheet() }, icon('toc')),
         h('button.icon-btn', { type: 'button', title: 'Read aloud', onclick: () => this.readAloud() }, icon('speak')),
+        h('button.icon-btn.hide-xs', { type: 'button', title: 'Edit book details', onclick: () => { const b = Library.books.get(this.entry.p); if (b) { const p = this.entry.p; this.close().then(() => Meta.edit(Library.books.get(p) || b)); } } }, icon('edit')),
         this.bmBtn,
         h('button.icon-btn', { type: 'button', title: 'Text & theme', onclick: () => this.textSheet() }, icon('type')));
       this.bottom = h('div.rbottom', null,
@@ -79,7 +80,8 @@
       this.selBar = h('div.selbar', { hidden: true });
       this.ttsBar = h('div.ttsbar', { hidden: true });
       this.backChip = h('button.backchip', { type: 'button', hidden: true, onclick: () => this.goBack() }, icon('back'), h('span', null, 'Back'));
-      root.replaceChildren(this.stage, h('div.rinfo', null, this.infoTop, this.infoBot), this.top, this.bottom, this.backChip, this.selBar, this.ttsBar);
+      this.ribbon = h('div.ribbon', { hidden: true, title: 'Bookmarked' });
+      root.replaceChildren(this.stage, h('div.rinfo', null, this.infoTop, this.infoBot), this.ribbon, this.top, this.bottom, this.backChip, this.selBar, this.ttsBar);
     },
 
     applyChromeTheme() {
@@ -181,7 +183,7 @@
       const p = this.prog;
       return this.marks().findIndex(m => (this.book.kind === 'pdf' ? m.pos.page === this.view.page : m.pos.s === this.view.s && Math.abs(m.pct - p.pct) < (1 / Math.max(1, this.book.total)) * (this.book.spine[this.view.s].size / Math.max(1, p.pages)) + 0.0005));
     },
-    updateBookmarkIcon() { if (this.bmBtn) this.bmBtn.replaceChildren(icon(this.currentMark() >= 0 ? 'bookmarkf' : 'bookmark')); },
+    updateBookmarkIcon() { const on = this.currentMark() >= 0; if (this.bmBtn) this.bmBtn.replaceChildren(icon(on ? 'bookmarkf' : 'bookmark')); if (this.ribbon) this.ribbon.hidden = !on; },
     toggleBookmark() {
       const i = this.currentMark();
       const marks = this.marks().slice();
@@ -192,7 +194,7 @@
         if (this.book.kind !== 'pdf') { const r = this.view.pageStartRange(); if (r) { const rr = r.cloneRange(); try { rr.setEnd(r.startContainer.ownerDocument.body, r.startContainer.ownerDocument.body.childNodes.length); snippet = rr.toString().replace(/\s+/g, ' ').trim().slice(0, 90); } catch (e) { /* */ } } }
         marks.push({ pos, pct: this.prog.pct, chapter: this.prog.chapter || '', snippet, t: Date.now() });
         marks.sort((a, b) => a.pct - b.pct);
-        toast('Bookmarked', 'ok');
+        toast('Bookmarked · tap the top-right corner to remove', 'ok');
       }
       this.saved = Object.assign({}, this.saved, { marks });
       this.savePos();

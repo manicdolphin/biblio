@@ -11,6 +11,8 @@ import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -23,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var loader: WebViewAssetLoader
     @Volatile var pendingPath: String? = null
     @Volatile var volumeKeys = false
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +55,14 @@ class MainActivity : Activity() {
                 if (u.host == HOST) return false
                 openExternal(u.toString())
                 return true
+            }
+        }
+        // <input type=file> (choosing a cover image from the gallery)
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(webView: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = cb
+                return try { startActivityForResult(params.createIntent(), REQ_FILE); true } catch (e: Exception) { fileCallback = null; false }
             }
         }
         web.loadUrl("https://$HOST/assets/www/index.html")
@@ -99,6 +110,17 @@ class MainActivity : Activity() {
         window.attributes = lp
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_FILE) {
+            fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+            fileCallback = null
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (volumeKeys && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP)) {
             web.evaluateJavascript("window.App&&App.key('" + (if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) "next" else "prev") + "')", null)
@@ -135,5 +157,6 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOST = "appassets.androidplatform.net"
+        const val REQ_FILE = 42
     }
 }

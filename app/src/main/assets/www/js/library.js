@@ -37,17 +37,19 @@
       let n = 0;
       const work = async ([p, size, mtime]) => {
         const kind = /\.pdf$/i.test(p) ? 'pdf' : 'epub';
-        const b = { p, size, mtime, kind, added: (this.books.get(p) || {}).added || Date.now(), title: Core.stripExt(Core.baseName(p)), author: '', series: '', seriesIndex: null, lang: '', err: '' };
+        const old = this.books.get(p);
+        const b = { p, size, mtime, kind, added: (old || {}).added || Date.now(), title: Core.stripExt(Core.baseName(p)), author: '', series: '', seriesIndex: null, lang: '', err: '' };
         try {
           if (kind === 'epub') {
             const m = await Epub.meta(p);
-            Object.assign(b, { title: m.title || b.title, author: m.author, authorSort: m.authorSort, series: m.series, seriesIndex: m.seriesIndex, lang: m.lang, publisher: m.publisher, date: m.date, description: m.description });
+            Object.assign(b, { title: m.title || b.title, author: m.author, authorSort: m.authorSort, series: m.series, seriesIndex: m.seriesIndex, lang: m.lang, publisher: m.publisher, date: m.date, description: m.description, subjects: m.subjects, isbn: m.isbn });
             await this.makeCover(p, m.cover ? Epub.url(p, m.cover) : null);
           } else {
             const info = await Native.call('pdfInfo', { path: p });
             b.pages = info.pages;
             if (info.title && info.title.length > 2 && !/^(untitled|microsoft word|document\d*)/i.test(info.title)) b.title = info.title;
-            await this.makeCover(p, `/fs/pdfpage?p=${encodeURIComponent(p)}&i=0&w=360`);
+            if (old && old.user) { const { cover, ...u } = old.user; Object.assign(b, u); b.user = old.user; }
+            if (!(old && old.user && old.user.cover)) await this.makeCover(p, `/fs/pdfpage?p=${encodeURIComponent(p)}&i=0&w=360`);
           }
         } catch (e) { b.err = e.message; }
         this.books.set(p, b);
@@ -86,6 +88,23 @@
     },
 
     posChanged(p, rec) { this.pos.set(p, rec); },
+
+    async update(b) { this.books.set(b.p, b); await DB.put('books', b); },
+
+    // rename / move a book file, carrying its cover, position and bookmarks to the new path
+    async moveBook(b, to) {
+      const from = b.p;
+      const r = await Native.call('move', { from, to });
+      const nb = Object.assign({}, b, { p: to, size: r.size, mtime: r.mtime });
+      this.books.delete(from); this.books.set(to, nb);
+      await DB.del('books', from); await DB.put('books', nb);
+      const cov = await DB.get('covers', from); if (cov) { await DB.put('covers', cov, to); await DB.del('covers', from); }
+      const pos = await DB.get('pos', from); if (pos) { await DB.put('pos', pos, to); await DB.del('pos', from); this.pos.delete(from); this.pos.set(to, pos); }
+      if (this.urls.has(from)) { this.urls.set(to, this.urls.get(from)); this.urls.delete(from); }
+      const root = settings.folders.find(f => from.startsWith(f + '/')) || '';
+      if (Core.dirName(from) !== Core.dirName(to)) Native.call('rmdirIfEmpty', { path: Core.dirName(from), stopAt: root }).catch(() => {});
+      return nb;
+    },
     refresh() { this.render(); },
 
     // ---------------------------------------------------------------- filtering & grouping
@@ -217,6 +236,7 @@
         b.description ? h('p.desc', null, b.description) : null,
         b.err ? h('p.err', null, b.err) : null
       ], [
+        btn('Edit', () => { s.close(); Meta.edit(b); }, { icon: 'edit' }),
         st !== 'finished' ? btn('Mark as finished', async () => { const rec = Object.assign({}, r || {}, { pct: r ? r.pct : 1, finished: Date.now(), t: Date.now() }); await DB.put('pos', rec, b.p); this.pos.set(b.p, rec); s.close(); this.render(); }, { icon: 'check' }) : null,
         st !== 'unread' ? btn('Reset progress', async () => { if (!(await confirmBox('Reset progress?', 'Your place and bookmarks in this book will be cleared.', 'Reset', true))) return; await DB.del('pos', b.p); this.pos.delete(b.p); s.close(); this.render(); }, { icon: 'undo' }) : null,
         btn('Read', () => { s.close(); this.open(b); }, { cls: 'primary', icon: 'book' })
@@ -243,6 +263,8 @@
         h('label.ck', null, h('input', { type: 'checkbox', checked: settings.skipHidden, onchange: ev => { settings.skipHidden = ev.target.checked; saveSettings(); } }), ' Skip hidden folders (names starting with a dot)'),
         h('div.sect', null, 'Library'),
         h('p.muted.small', null, `${this.books.size} books · ${[...this.books.values()].filter(b => b.kind === 'epub').length} EPUB · ${[...this.books.values()].filter(b => b.kind === 'pdf').length} PDF`),
+        btn('Rename & organise files…', () => { UI.topSheet().close(); Meta.organise(this.visible()); }, { icon: 'rename' }),
+        h('p.muted.small', null, 'Renames the books currently shown (after any search or filter) using a naming pattern, optionally into Author / Series folders.'),
         btn('Re-read all books', async () => { this.books.forEach(b => { b.mtime = -1; }); UI.topSheet().close(); await this.scan(); }, { icon: 'refresh' }),
         h('p.muted.small', null, 'Biblio 1.0 · reads EPUB 2/3 and PDF. Dictionary look-ups use the Free Dictionary API and Wiktionary; read-aloud uses your phone’s text-to-speech voices.'));
       draw();

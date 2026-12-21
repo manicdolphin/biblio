@@ -322,8 +322,8 @@
         if (sel && !sel.isCollapsed) return;
         const a = e.target.closest && e.target.closest('a[href]');
         if (a) { e.preventDefault(); this.link(a); return; }
-        const x = e.clientX / this.W;
-        const zone = x < 0.28 ? 'prev' : x > 0.72 ? 'next' : 'menu';
+        const x = e.clientX / this.W, y = e.clientY / this.H;
+        const zone = x > 0.86 && y < 0.1 ? 'corner' : x < 0.28 ? 'prev' : x > 0.72 ? 'next' : 'menu';
         if (this.ev.tap) this.ev.tap(zone);
       });
       let st;
