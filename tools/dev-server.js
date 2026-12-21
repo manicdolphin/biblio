@@ -128,6 +128,12 @@ const methods = {
   immersive: () => true, keepAwake: () => true, volumeKeys: () => true, brightness: () => true,
   pdfInfo: ({ path: p }) => pdfInfo(p),
   delete: ({ path: p }) => { if (fs.existsSync(p)) fs.unlinkSync(p); return true; },
+  fingerprint: ({ path: p }) => {
+    const crypto = require('crypto'), fd = fs.openSync(p, 'r'), len = fs.fstatSync(fd).size, n = 65536, h = crypto.createHash('sha1');
+    h.update(String(len));
+    for (const start of [0, Math.max(0, Math.floor(len / 2) - n / 2), Math.max(0, len - n)]) { const size = Math.min(n, len - start); if (size <= 0) continue; const b = Buffer.alloc(size); fs.readSync(fd, b, 0, size, start); h.update(b); }
+    fs.closeSync(fd); return h.digest('hex').slice(0, 24);
+  },
   deviceName: () => process.env.DEVICE || 'Test device',
   readText: ({ path: p }) => fs.readFileSync(p, 'utf8'),
   writeText: ({ path: p, text }) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return true; },

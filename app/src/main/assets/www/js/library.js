@@ -39,6 +39,7 @@
       const work = async ([p, size, mtime]) => {
         const kind = /\.pdf$/i.test(p) ? 'pdf' : 'epub';
         const old = this.books.get(p);
+        // (a file renamed by Drive/another device shows up as a new path; its fingerprint is computed after the scan)
         const b = { p, size, mtime, kind, added: (old || {}).added || Date.now(), title: Core.stripExt(Core.baseName(p)), author: '', series: '', seriesIndex: null, lang: '', err: '' };
         try {
           if (kind === 'epub') {
@@ -146,6 +147,7 @@
       const from = b.p;
       const r = await Native.call('move', { from, to });
       const nb = Object.assign({}, b, { p: to, size: r.size, mtime: r.mtime });
+      if (b.fp && b.fpFor === `${b.size}:${b.mtime}`) nb.fpFor = `${r.size}:${r.mtime}`;
       this.books.delete(from); this.books.set(to, nb);
       await DB.del('books', from); await DB.put('books', nb);
       const cov = await DB.get('covers', from); if (cov) { await DB.put('covers', cov, to); await DB.del('covers', from); }

@@ -76,6 +76,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         "openUrl" -> { val u = a.getString("url"); main.post { act.openExternal(u) }; true }
         "processText" -> processText(a.getString("text"))
         "share" -> { val t = a.getString("text"); main.post { act.share(t) }; true }
+        "fingerprint" -> fingerprint(File(a.getString("path")))
         "deviceName" -> (android.provider.Settings.Global.getString(act.contentResolver, "device_name") ?: "${Build.MANUFACTURER} ${Build.MODEL}")
         "launchPath" -> { val p = act.pendingPath; act.pendingPath = null; p ?: "" }
         "immersive" -> { val on = a.getBoolean("on"); main.post { act.immersive(on) }; true }
@@ -191,6 +192,22 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         bdir.listFiles()?.sortedByDescending { it.name }?.drop(30)?.forEach { it.delete() }
         if (!f.delete() || !tmp.renameTo(f)) { tmp.delete(); throw IOException("Could not replace ${f.name}") }
         return JSONObject().put("size", f.length()).put("mtime", f.lastModified())
+    }
+
+    /** Content fingerprint that survives renames and moves: SHA-1 of the size and three 64 KB samples. */
+    private fun fingerprint(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        RandomAccessFile(f, "r").use { r ->
+            val len = r.length()
+            md.update(len.toString().toByteArray())
+            val n = 65536
+            for (start in listOf(0L, maxOf(0L, len / 2 - n / 2), maxOf(0L, len - n))) {
+                val size = minOf(n.toLong(), len - start).toInt()
+                if (size <= 0) continue
+                val b = ByteArray(size); r.seek(start); r.readFully(b); md.update(b)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }.substring(0, 24)
     }
 
     private fun move(from: File, to: File): JSONObject {

@@ -13,10 +13,14 @@
 
     async init() { try { this.device = await Native.call('deviceName'); } catch (e) { this.device = 'Another device'; } },
 
+    // EPUBs: their own identifier. PDFs (and EPUBs without one): a fingerprint of the file's content.
+    hasId(b) { return b.kind === 'epub' && b.uid && b.uid.length > 6; },
     keyOf(b) {
-      if (b.uid && b.uid.length > 6) return 'id:' + b.uid.trim().toLowerCase();
-      return 'file:' + Core.baseName(b.p).toLowerCase() + ':' + (b.size || 0);
+      if (this.hasId(b)) return 'id:' + b.uid.trim().toLowerCase();
+      if (b.fp) return 'fp:' + b.fp;
+      return this.legacyKey(b);
     },
+    legacyKey(b) { return 'file:' + Core.baseName(b.p).toLowerCase() + ':' + (b.size || 0); },
     rootOf(p) { return settings.folders.find(f => p.startsWith(f + '/')) || ''; },
     file(root) { return root + '/' + NAME; },
 
@@ -34,7 +38,7 @@
         const data = await this.read(root);
         for (const b of Library.books.values()) {
           if (!b.p.startsWith(root + '/') || (onlyPath && b.p !== onlyPath)) continue;
-          const rec = data.books[this.keyOf(b)];
+          const rec = data.books[this.keyOf(b)] || data.books[this.legacyKey(b)];
           if (!rec || !rec.t) continue;
           const local = Library.pos.get(b.p);
           if (local && local.t >= rec.t - 500) continue;
@@ -56,6 +60,7 @@
       const data = await this.read(root);
       const cur = data.books[key];
       if (cur && cur.t >= rec.t) return;
+      if (key !== this.legacyKey(b)) delete data.books[this.legacyKey(b)];
       data.books[key] = { title: b.title, pos: rec.pos || null, pct: rec.pct || 0, t: rec.t || Date.now(), chapter: rec.chapter || '', marks: rec.marks || [], finished: rec.finished || null, dev: this.device };
       data.v = 1; data.updated = Date.now();
       try { await Native.call('writeText', { path: this.file(root), text: JSON.stringify(data) }); } catch (e) { /* folder not writable: ignore */ }
@@ -68,6 +73,11 @@
       if (!this.on) return;
       const need = [...Library.books.values()].filter(b => b.kind === 'epub' && b.uid == null && !b.err);
       for (const b of need) { try { b.uid = (await Epub.meta(b.p)).uid || ''; await DB.put('books', b); } catch (e) { b.uid = ''; } }
+      // fingerprints for PDFs and identifier-less EPUBs (recomputed when a file changes)
+      for (const b of Library.books.values()) {
+        if (this.hasId(b) || (b.fp && b.fpFor === `${b.size}:${b.mtime}`)) continue;
+        try { b.fp = await Native.call('fingerprint', { path: b.p }); b.fpFor = `${b.size}:${b.mtime}`; await DB.put('books', b); } catch (e) { /* unreadable: keep old key */ }
+      }
       const ch = await this.pull();
       if (ch.length) { Library.render(); toast(`Reading positions updated from ${ch[0].rec.from || 'your other device'}${ch.length > 1 ? ` (${ch.length} books)` : ''}`, 'ok', 3500); }
     }
