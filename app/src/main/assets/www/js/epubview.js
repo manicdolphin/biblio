@@ -246,8 +246,20 @@
       return { pct, chapter: t, page: this.page + 1, pages: this.pages, left: this.pages - this.page - 1, paged: this.paged };
     }
     chapterTitle() {
+      // the last contents entry at or before this page: same-chapter entries with #anchors count once reached
+      const here = this.book.toc.filter(t => t.s === this.s);
       let best = null;
-      for (const t of this.book.toc) if (t.s >= 0 && t.s <= this.s && (!best || t.s >= best.s)) best = t;
+      for (const t of here) {
+        if (!t.frag || !this.doc) { if (!best) best = t; continue; }
+        const el = this.doc.getElementById(t.frag);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        const pg = Math.floor((r.left + this.se.scrollLeft + 1) / this.W);
+        const reached = this.paged ? (pg < this.page || (pg === this.page && r.top < this.H * 0.3)) : r.top < this.H * 0.3;
+        if (reached) best = t;
+      }
+      if (!best) best = here.find(t => !t.frag) || null;
+      if (!best) for (const t of this.book.toc) if (t.s >= 0 && t.s < this.s && (!best || t.s >= best.s)) best = t;
       return best ? best.label : '';
     }
 

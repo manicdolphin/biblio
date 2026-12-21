@@ -1,0 +1,277 @@
+/* Library: scans the chosen folders for EPUB and PDF files, keeps metadata, covers and reading progress. */
+(function () {
+  'use strict';
+  const { h, $, icon, btn, toast, sheet, settings, saveSettings, DB, seg, confirmBox, progress } = UI;
+
+  window.Core = {
+    baseName: p => String(p).split('/').pop(),
+    dirName: p => String(p).slice(0, String(p).lastIndexOf('/')),
+    stripExt: n => String(n).replace(/\.[^.\/]+$/, ''),
+    fmtSize: b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + ' GB' : b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'
+  };
+  const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+  const L = {
+    books: new Map(), pos: new Map(), urls: new Map(), q: '',
+
+    async init() {
+      (await DB.getAll('books')).forEach(b => this.books.set(b.p, b));
+      // positions are keyed by path; read them per book
+      await Promise.all([...this.books.keys()].map(async p => { const r = await DB.get('pos', p); if (r) this.pos.set(p, r); }));
+      this.render();
+      if (settings.folders.length) this.scan(true);
+    },
+
+    // ---------------------------------------------------------------- scanning
+    async scan(quiet) {
+      if (!settings.folders.length) { this.render(); return; }
+      let list;
+      try { list = await Native.call('scanBooks', { folders: settings.folders, skipHidden: settings.skipHidden }); }
+      catch (e) { toast(e.message, 'err', 5000); return; }
+      const seen = new Set(list.map(x => x[0]));
+      const gone = [...this.books.keys()].filter(p => !seen.has(p));
+      if (gone.length) { gone.forEach(p => this.books.delete(p)); DB.delMany('books', gone); DB.delMany('covers', gone); }
+      const todo = list.filter(([p, size, mtime]) => { const b = this.books.get(p); return !b || b.size !== size || b.mtime !== mtime; });
+      if (!todo.length) { this.render(); if (!quiet) toast(`${this.books.size} book${this.books.size === 1 ? '' : 's'} · up to date`); return; }
+      const pr = progress('Adding books', todo.length);
+      let n = 0;
+      const work = async ([p, size, mtime]) => {
+        const kind = /\.pdf$/i.test(p) ? 'pdf' : 'epub';
+        const b = { p, size, mtime, kind, added: (this.books.get(p) || {}).added || Date.now(), title: Core.stripExt(Core.baseName(p)), author: '', series: '', seriesIndex: null, lang: '', err: '' };
+        try {
+          if (kind === 'epub') {
+            const m = await Epub.meta(p);
+            Object.assign(b, { title: m.title || b.title, author: m.author, authorSort: m.authorSort, series: m.series, seriesIndex: m.seriesIndex, lang: m.lang, publisher: m.publisher, date: m.date, description: m.description });
+            await this.makeCover(p, m.cover ? Epub.url(p, m.cover) : null);
+          } else {
+            const info = await Native.call('pdfInfo', { path: p });
+            b.pages = info.pages;
+            if (info.title && info.title.length > 2 && !/^(untitled|microsoft word|document\d*)/i.test(info.title)) b.title = info.title;
+            await this.makeCover(p, `/fs/pdfpage?p=${encodeURIComponent(p)}&i=0&w=360`);
+          }
+        } catch (e) { b.err = e.message; }
+        this.books.set(p, b);
+        await DB.put('books', b);
+        pr.set(++n);
+      };
+      // a few at a time
+      const queue = todo.slice();
+      await Promise.all([0, 1, 2].map(async () => { while (queue.length && !pr.cancelled) await work(queue.shift()); }));
+      pr.done();
+      this.render();
+      toast(`Added ${n} book${n === 1 ? '' : 's'}`, 'ok');
+    },
+
+    async makeCover(p, src) {
+      this.urls.delete(p);
+      if (!src) { await DB.del('covers', p); return; }
+      try {
+        const r = await fetch(src);
+        if (!r.ok) throw new Error('no cover');
+        const blob = await r.blob();
+        const bmp = await createImageBitmap(blob);
+        const W = 360, H = Math.round(W * bmp.height / bmp.width);
+        const c = document.createElement('canvas'); c.width = W; c.height = Math.min(H, 720);
+        c.getContext('2d').drawImage(bmp, 0, 0, W, H);
+        const out = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+        await DB.put('covers', out, p);
+      } catch (e) { await DB.del('covers', p); }
+    },
+    async coverUrl(p) {
+      if (this.urls.has(p)) return this.urls.get(p);
+      const blob = await DB.get('covers', p);
+      const u = blob ? URL.createObjectURL(blob) : '';
+      this.urls.set(p, u);
+      return u;
+    },
+
+    posChanged(p, rec) { this.pos.set(p, rec); },
+    refresh() { this.render(); },
+
+    // ---------------------------------------------------------------- filtering & grouping
+    state(b) { const r = this.pos.get(b.p); if (!r) return 'unread'; if (r.finished) return 'finished'; return r.pct > 0.003 ? 'reading' : 'unread'; },
+    visible() {
+      const q = this.q.toLowerCase();
+      let list = [...this.books.values()];
+      if (q) list = list.filter(b => [b.title, b.author, b.series, Core.baseName(b.p)].join(' ').toLowerCase().includes(q));
+      const f = settings.filter;
+      if (f === 'epub' || f === 'pdf') list = list.filter(b => b.kind === f);
+      else if (f !== 'all') list = list.filter(b => this.state(b) === f);
+      const last = b => { const r = this.pos.get(b.p); return r ? r.t : 0; };
+      const sorts = {
+        recent: (a, b) => (last(b) - last(a)) || (b.added - a.added),
+        title: (a, b) => coll.compare(a.title, b.title),
+        author: (a, b) => coll.compare(a.authorSort || lastFirst(a.author), b.authorSort || lastFirst(b.author)) || coll.compare(a.series || '', b.series || '') || ((a.seriesIndex || 0) - (b.seriesIndex || 0)) || coll.compare(a.title, b.title),
+        added: (a, b) => b.added - a.added
+      };
+      return list.sort(sorts[settings.sort] || sorts.recent);
+    },
+    groups(list) {
+      const g = settings.group;
+      if (g === 'all') return [[null, list]];
+      const m = new Map();
+      for (const b of list) {
+        const k = g === 'authors' ? (b.author || 'Unknown author') : g === 'series' ? (b.series || '') : Core.dirName(b.p).split('/').slice(-2).join(' / ');
+        if (!m.has(k)) m.set(k, []);
+        m.get(k).push(b);
+      }
+      let out = [...m.entries()];
+      if (g === 'series') {
+        out.forEach(([, v]) => v.sort((a, b) => (a.seriesIndex || 0) - (b.seriesIndex || 0) || coll.compare(a.title, b.title)));
+        out.sort((a, b) => (a[0] === '' ? 1 : b[0] === '' ? -1 : coll.compare(a[0], b[0])));
+        out = out.map(([k, v]) => [k || 'Not in a series', v]);
+      } else out.sort((a, b) => coll.compare(g === 'authors' ? lastFirst(a[0]) : a[0], g === 'authors' ? lastFirst(b[0]) : b[0]));
+      return out;
+    },
+
+    // ---------------------------------------------------------------- rendering
+    render() {
+      const root = $('#libView');
+      const io = this.io || (this.io = new IntersectionObserver(es => es.forEach(async e => {
+        if (!e.isIntersecting) return;
+        const el = e.target; this.io.unobserve(el);
+        const u = await this.coverUrl(el.dataset.p);
+        if (u) { const img = new Image(); img.src = u; img.alt = ''; img.onload = () => el.classList.add('has'); el.prepend(img); }
+      }), { rootMargin: '400px' }));
+      if (!settings.folders.length && !this.books.size) {
+        root.replaceChildren(h('div.welcome', null, h('div.logo-big', null, icon('book', 'big')), h('h1', null, 'Biblio'), h('p', null, 'Choose the folders that hold your EPUB and PDF books. Biblio finds them all, with covers, authors, series and where you left off.'), btn('Add a book folder', () => this.addFolder(), { cls: 'primary', icon: 'folder' })));
+        return;
+      }
+      const list = this.visible();
+      const recent = !this.q && settings.filter === 'all' ? [...this.books.values()].filter(b => { const r = this.pos.get(b.p); return r && !r.finished && r.pct > 0.003; }).sort((a, b) => this.pos.get(b.p).t - this.pos.get(a.p).t).slice(0, 12) : [];
+      const counts = { reading: 0, unread: 0, finished: 0 };
+      this.books.forEach(b => counts[this.state(b)]++);
+      const filters = [['all', `All ${this.books.size}`], ['reading', `Reading ${counts.reading}`], ['unread', `Unread ${counts.unread}`], ['finished', `Finished ${counts.finished}`], ['epub', 'EPUB'], ['pdf', 'PDF']];
+      const card = b => this.card(b, io);
+      const sections = this.groups(list).map(([title, items]) => h('section.shelf', null,
+        title ? h('h2.shelf-t', null, title, h('span.n', null, String(items.length))) : null,
+        h(settings.view === 'list' ? 'div.rows' : 'div.grid', null, items.map(card))));
+      root.replaceChildren(
+        h('div.libhead', null,
+          h('div.brand', null, icon('book'), h('span', null, 'Biblio')),
+          h('div.search', null, icon('search'), h('input', { type: 'search', placeholder: 'Search title, author, series', value: this.q, oninput: ev => { this.q = ev.target.value; clearTimeout(this._qt); this._qt = setTimeout(() => this.renderKeepFocus(), 180); } })),
+          h('button.icon-btn', { type: 'button', title: settings.view === 'grid' ? 'List view' : 'Grid view', onclick: () => { settings.view = settings.view === 'grid' ? 'list' : 'grid'; saveSettings(); this.render(); } }, icon(settings.view === 'grid' ? 'list' : 'grid')),
+          h('button.icon-btn', { type: 'button', title: 'Rescan folders', onclick: () => this.scan() }, icon('refresh')),
+          h('button.icon-btn', { type: 'button', title: 'Library settings', onclick: () => this.settingsSheet() }, icon('gear'))),
+        h('div.libtools', null,
+          h('div.chips.filters', null, filters.map(([k, l]) => h('button.chip' + (settings.filter === k ? '.on' : ''), { type: 'button', onclick: () => { settings.filter = k; saveSettings(); this.render(); } }, l))),
+          h('div.toolrow', null,
+            seg([['all', 'All'], ['authors', 'Authors'], ['series', 'Series'], ['folders', 'Folders']], settings.group, v => { settings.group = v; saveSettings(); this.render(); }),
+            h('select.sortsel', { onchange: ev => { settings.sort = ev.target.value; saveSettings(); this.render(); }, 'aria-label': 'Sort' }, [['recent', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['added', 'Added']].map(([v, l]) => h('option', { value: v, selected: settings.sort === v }, l))))),
+        recent.length ? h('section.continue', null, h('h2.shelf-t', null, 'Continue reading'), h('div.strip', null, recent.map(b => this.continueCard(b, io)))) : null,
+        list.length ? h('div.shelves', null, sections) : h('p.muted.pad', null, this.q ? `No books match “${this.q}”.` : 'No books here.'));
+    },
+    renderKeepFocus() { const pos = document.activeElement && document.activeElement.selectionStart; this.render(); const i = $('#libView .search input'); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } } },
+
+    coverEl(b, io) {
+      const el = h('div.cover', { 'data-p': b.p, style: `--c:${hue(b.title)}` }, h('div.ph', null, h('div.ph-t', null, b.title), h('div.ph-a', null, b.author || '')));
+      if (b.kind === 'pdf') el.appendChild(h('span.kind', null, 'PDF'));
+      io.observe(el);
+      return el;
+    },
+    progressEl(b) {
+      const r = this.pos.get(b.p), st = this.state(b);
+      if (st === 'finished') return h('div.status.done', null, icon('check'), 'Finished');
+      if (st === 'unread') return h('div.status.new', null, 'New');
+      return h('div.pbar2', null, h('div', { style: `width:${Math.round(r.pct * 100)}%` }), h('span', null, Math.round(r.pct * 100) + '%'));
+    },
+    card(b, io) {
+      const meta = [b.author, b.series ? `${b.series}${b.seriesIndex ? ' #' + fmtIdx(b.seriesIndex) : ''}` : ''].filter(Boolean).join(' · ');
+      const press = longPress(() => this.details(b));
+      if (settings.view === 'list') {
+        return h('button.bookrow', Object.assign({ type: 'button', onclick: () => press.fired || this.open(b) }, press.attrs), this.coverEl(b, io),
+          h('div.br-meta', null, h('div.bt', null, b.title), h('div.ba', null, meta || Core.baseName(b.p)), this.progressEl(b)));
+      }
+      return h('button.book', Object.assign({ type: 'button', onclick: () => press.fired || this.open(b) }, press.attrs), this.coverEl(b, io), h('div.bt', null, b.title), h('div.ba', null, meta), this.progressEl(b));
+    },
+    continueCard(b, io) {
+      const r = this.pos.get(b.p);
+      const press = longPress(() => this.details(b));
+      return h('button.cont', Object.assign({ type: 'button', onclick: () => press.fired || this.open(b) }, press.attrs), this.coverEl(b, io),
+        h('div.cm', null, h('div.bt', null, b.title), h('div.ba', null, r.chapter || b.author || ''), h('div.pbar2', null, h('div', { style: `width:${Math.round(r.pct * 100)}%` }), h('span', null, Math.round(r.pct * 100) + '%')), h('div.ago', null, ago(r.t))));
+    },
+
+    open(b) { if (b.err && b.kind === 'epub') toast('This book may be damaged: ' + b.err, 'err', 4000); Reader.open(b); },
+    async openPath(p) {
+      let b = this.books.get(p);
+      if (!b) b = { p, kind: /\.pdf$/i.test(p) ? 'pdf' : 'epub', title: Core.stripExt(Core.baseName(p)) };
+      if (Reader.entry) await Reader.close();
+      Reader.open(b);
+    },
+
+    // ---------------------------------------------------------------- details
+    async details(b) {
+      const r = this.pos.get(b.p);
+      const u = await this.coverUrl(b.p);
+      const st = this.state(b);
+      const s = sheet(b.title, [
+        h('div.details', null,
+          u ? h('img.dcover', { src: u, alt: '' }) : null,
+          h('div.dmeta', null,
+            h('div.dt', null, b.title),
+            b.author ? h('div.da', null, b.author) : null,
+            b.series ? h('div.ds', null, `${b.series}${b.seriesIndex ? ' · book ' + fmtIdx(b.seriesIndex) : ''}`) : null,
+            h('div.dk', null, [b.kind.toUpperCase(), b.pages ? `${b.pages} pages` : '', Core.fmtSize(b.size || 0), b.publisher, (b.date || '').slice(0, 4), b.lang].filter(Boolean).join(' · ')),
+            h('div.dk', null, st === 'finished' ? 'Finished' : st === 'reading' ? `${Math.round(r.pct * 100)}% read · ${ago(r.t)}` : 'Not started'),
+            h('div.mono.small.muted', null, b.p))),
+        b.description ? h('p.desc', null, b.description) : null,
+        b.err ? h('p.err', null, b.err) : null
+      ], [
+        st !== 'finished' ? btn('Mark as finished', async () => { const rec = Object.assign({}, r || {}, { pct: r ? r.pct : 1, finished: Date.now(), t: Date.now() }); await DB.put('pos', rec, b.p); this.pos.set(b.p, rec); s.close(); this.render(); }, { icon: 'check' }) : null,
+        st !== 'unread' ? btn('Reset progress', async () => { if (!(await confirmBox('Reset progress?', 'Your place and bookmarks in this book will be cleared.', 'Reset', true))) return; await DB.del('pos', b.p); this.pos.delete(b.p); s.close(); this.render(); }, { icon: 'undo' }) : null,
+        btn('Read', () => { s.close(); this.open(b); }, { cls: 'primary', icon: 'book' })
+      ].filter(Boolean), { small: true });
+    },
+
+    // ---------------------------------------------------------------- settings
+    async addFolder() {
+      const p = await UI.pickFolder('Folder with books', settings.folders[0]);
+      if (!p) return;
+      if (settings.folders.some(f => p === f || p.startsWith(f + '/'))) { toast('That folder is already in your library'); return; }
+      settings.folders = settings.folders.filter(f => !f.startsWith(p + '/')).concat([p]);
+      saveSettings();
+      if (UI.topSheet()) UI.topSheet().close();
+      await this.scan();
+      this.render();
+    },
+    settingsSheet() {
+      const body = h('div');
+      const draw = () => body.replaceChildren(
+        h('div.sect', null, 'Book folders'),
+        settings.folders.length ? h('div.folders', null, settings.folders.map(f => h('div.folder', null, icon('folder'), h('span.mono', null, f), h('button.icon-btn', { type: 'button', title: 'Remove folder', onclick: async () => { settings.folders = settings.folders.filter(x => x !== f); saveSettings(); draw(); await this.scan(true); } }, icon('x'))))) : h('p.muted', null, 'No folders yet.'),
+        btn('Add folder', () => this.addFolder(), { icon: 'plus' }),
+        h('label.ck', null, h('input', { type: 'checkbox', checked: settings.skipHidden, onchange: ev => { settings.skipHidden = ev.target.checked; saveSettings(); } }), ' Skip hidden folders (names starting with a dot)'),
+        h('div.sect', null, 'Library'),
+        h('p.muted.small', null, `${this.books.size} books · ${[...this.books.values()].filter(b => b.kind === 'epub').length} EPUB · ${[...this.books.values()].filter(b => b.kind === 'pdf').length} PDF`),
+        btn('Re-read all books', async () => { this.books.forEach(b => { b.mtime = -1; }); UI.topSheet().close(); await this.scan(); }, { icon: 'refresh' }),
+        h('p.muted.small', null, 'Biblio 1.0 · reads EPUB 2/3 and PDF. Dictionary look-ups use the Free Dictionary API and Wiktionary; read-aloud uses your phone’s text-to-speech voices.'));
+      draw();
+      sheet('Library settings', [body], null, { small: true });
+    }
+  };
+
+  function lastFirst(a) { const s = String(a || '').split(',')[0].trim(); const p = s.split(' '); return p.length > 1 ? p[p.length - 1] + ', ' + p.slice(0, -1).join(' ') : s; }
+  function fmtIdx(i) { return Number.isInteger(i) ? String(i) : String(i).replace(/\.0+$/, ''); }
+  function hue(s) { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
+  function ago(t) {
+    if (!t) return '';
+    const m = Math.round((Date.now() - t) / 60000);
+    if (m < 2) return 'just now'; if (m < 60) return `${m} min ago`;
+    const hh = Math.round(m / 60); if (hh < 24) return `${hh} h ago`;
+    const d = Math.round(hh / 24); if (d < 14) return `${d} day${d > 1 ? 's' : ''} ago`;
+    return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d > 300 ? 'numeric' : undefined });
+  }
+  // long-press opens the details sheet; the click that follows is swallowed
+  function longPress(fn) {
+    const st = { fired: false };
+    let t;
+    st.attrs = {
+      onpointerdown: () => { st.fired = false; clearTimeout(t); t = setTimeout(() => { st.fired = true; fn(); }, 520); },
+      onpointerup: () => clearTimeout(t), onpointerleave: () => clearTimeout(t), onpointercancel: () => clearTimeout(t),
+      oncontextmenu: e => e.preventDefault()
+    };
+    return st;
+  }
+
+  window.Library = L;
+})();

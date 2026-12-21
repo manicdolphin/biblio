@@ -1,1 +1,31 @@
-<!DOCTYPE html><html><body>Biblio</body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<title>Biblio</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main id="libView"></main>
+<div id="grant" class="card" hidden>
+  <h3>Allow access to your books</h3>
+  <p>Biblio needs <b>All files access</b> to find EPUB and PDF files in your folders.</p>
+  <button id="grantBtn" class="btn primary" type="button"><span>Grant access</span></button>
+</div>
+<section id="readerView" hidden></section>
+<div id="sheets"></div>
+<div id="toast"></div>
+<script src="js/native.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/themes.js"></script>
+<script src="js/epub.js"></script>
+<script src="js/epubview.js"></script>
+<script src="js/pdfview.js"></script>
+<script src="js/tts.js"></script>
+<script src="js/reader.js"></script>
+<script src="js/library.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
