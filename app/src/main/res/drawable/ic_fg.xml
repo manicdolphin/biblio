@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- an open book inside the 72dp safe zone -->
+    <path android:fillColor="#FFE9DCC2" android:pathData="M54,38c-7,-5 -15,-6 -22,-5v36c7,-1 15,0 22,5z" />
+    <path android:fillColor="#FFF3E9D6" android:pathData="M54,38c7,-5 15,-6 22,-5v36c-7,-1 -15,0 -22,5z" />
+    <path android:fillColor="#FFC9893A" android:pathData="M53,38h2v36h-2z" />
+    <path android:fillColor="#FFB9AE98" android:pathData="M37,44h12v2h-12zM37,50h12v2h-12zM37,56h10v2h-10zM59,44h12v2h-12zM59,50h12v2h-12zM59,56h9v2h-9z" />
+</vector>
