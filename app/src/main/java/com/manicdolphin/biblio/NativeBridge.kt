@@ -60,7 +60,14 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         "exists" -> { val arr = a.getJSONArray("paths"); JSONArray().also { o -> for (i in 0 until arr.length()) o.put(File(arr.getString(i)).exists()) } }
         "stat" -> { val f = File(a.getString("path")); JSONObject().put("exists", f.exists()).put("size", f.length()).put("mtime", f.lastModified()) }
         "readText" -> File(a.getString("path")).readText()
-        "writeText" -> { val f = File(a.getString("path")); f.parentFile?.mkdirs(); f.writeText(a.getString("text")); true }
+        "writeText" -> {
+            // write beside, then swap in, so a sync app never picks up a half-written file
+            val f = File(a.getString("path")); f.parentFile?.mkdirs()
+            val tmp = File(f.parentFile, "." + f.name + ".tmp")
+            tmp.writeText(a.getString("text"))
+            if (!tmp.renameTo(f)) { f.writeText(a.getString("text")); tmp.delete() }
+            true
+        }
         "http" -> http(a.getString("url"), a.optBoolean("binary", false))
         "epubWrite" -> epubWrite(File(a.getString("path")), a.getJSONArray("files"))
         "move" -> move(File(a.getString("from")), File(a.getString("to")))
@@ -69,6 +76,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         "openUrl" -> { val u = a.getString("url"); main.post { act.openExternal(u) }; true }
         "processText" -> processText(a.getString("text"))
         "share" -> { val t = a.getString("text"); main.post { act.share(t) }; true }
+        "deviceName" -> (android.provider.Settings.Global.getString(act.contentResolver, "device_name") ?: "${Build.MANUFACTURER} ${Build.MODEL}")
         "launchPath" -> { val p = act.pendingPath; act.pendingPath = null; p ?: "" }
         "immersive" -> { val on = a.getBoolean("on"); main.post { act.immersive(on) }; true }
         "keepAwake" -> { val on = a.getBoolean("on"); main.post { act.keepScreen(on) }; true }

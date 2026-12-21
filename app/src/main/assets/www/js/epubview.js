@@ -213,9 +213,17 @@
       let r = null;
       const tries = this.paged ? [[m + 2, v + 2], [m + 10, v + 14], [m + 30, v + 40], [this.W / 2, this.H / 3]] : [[this.W / 2, 50], [m + 10, 80], [this.W / 2, this.H / 3]];
       for (const [x, y] of tries) { r = d.caretRangeFromPoint ? d.caretRangeFromPoint(x, y) : null; if (r && d.body.contains(r.startContainer)) break; r = null; }
+      // make sure the point really is on the page being shown (it can miss on a chapter's last page)
+      if (r && !this.onScreen(r)) r = null;
       if (!r) r = this.firstVisibleText();
       if (r) { out.path = this.pathOf(r.startContainer); out.off = r.startOffset; }
       return out;
+    }
+    onScreen(r) {
+      const rect = this.rectOf(r);
+      if (!rect) return false;
+      if (this.paged) return Math.floor((rect.left + this.se.scrollLeft + 1) / this.W) === this.page;
+      return rect.bottom > 0 && rect.top < this.H;
     }
     firstVisibleText() {
       const d = this.doc, w = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT);

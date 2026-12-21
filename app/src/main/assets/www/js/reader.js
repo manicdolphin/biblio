@@ -13,7 +13,10 @@
       document.body.classList.add('reading');
       this.build(root);
       this.applyChromeTheme();
+      let synced = [];
+      try { synced = await Sync.pull(entry.p); } catch (e) { synced = []; }
       const saved = (await DB.get('pos', entry.p)) || {};
+      if (synced.length && saved.from) setTimeout(() => toast(`Continuing from ${saved.from} · ${Math.round((saved.pct || 0) * 100)}%`, 'ok', 3500), 600);
       this.saved = saved;
       try {
         if (entry.kind === 'pdf') {
@@ -131,13 +134,16 @@
       const rec = Object.assign({}, this.saved, { pos, pct, t: Date.now(), chapter: this.prog ? this.prog.chapter : '' });
       if (pct > 0.995 && !rec.finished) rec.finished = Date.now();
       this.saved = rec;
+      delete rec.from;
       await DB.put('pos', rec, this.entry.p);
       if (window.Library) Library.posChanged(this.entry.p, rec);
+      Sync.pushSoon(this.entry.p);
     },
 
     async close() {
       if (window.TTS && TTS.active) TTS.stop();
       await this.savePos();
+      if (this.entry) await Sync.flush(this.entry.p);
       if (this.view) this.view.destroy();
       this.view = null; this.book = null;
       Native.call('immersive', { on: false }).catch(() => {});
@@ -167,6 +173,25 @@
     },
 
     finished() { toast('You’ve reached the end of the book', 'ok', 3000); },
+
+    // ---------------------------------------------------------------- another device moved ahead while this book was open
+    async checkSync() {
+      if (!this.entry || !Sync.on) return;
+      const p = this.entry.p;
+      const local = this.saved && this.saved.t || 0;
+      const ch = await Sync.pull(p);
+      const rec = ch.length ? ch[0].rec : null;
+      if (!rec || rec.t <= local) return;
+      this.saved = Object.assign({}, this.saved, { marks: rec.marks || [], finished: rec.finished });
+      this.backChip.replaceChildren(icon('next'), h('span', null, `Go to ${Math.round(rec.pct * 100)}% · read on ${rec.from || 'another device'}`));
+      this.backChip.hidden = false;
+      this.backChip.onclick = async () => {
+        this.backChip.hidden = true; this.backChip.onclick = () => this.goBack(); this.backChip.replaceChildren(icon('back'), h('span', null, 'Back'));
+        this.back = this.view.getPos();
+        if (this.book.kind === 'pdf') this.view.goPage(rec.pos.page || 0); else { await this.view.show(rec.pos.s, rec.pos); this.view.emit(); }
+        this.back = this.back; this.renderBack();
+      };
+    },
 
     // ---------------------------------------------------------------- link back
     renderBack() { this.backChip.hidden = !this.back; clearTimeout(this._bt); this._bt = setTimeout(() => { this.back = null; this.backChip.hidden = true; }, 20000); },

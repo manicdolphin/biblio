@@ -15,6 +15,7 @@
     books: new Map(), pos: new Map(), urls: new Map(), q: '',
 
     async init() {
+      await Sync.init();
       (await DB.getAll('books')).forEach(b => this.books.set(b.p, b));
       // positions are keyed by path; read them per book
       await Promise.all([...this.books.keys()].map(async p => { const r = await DB.get('pos', p); if (r) this.pos.set(p, r); }));
@@ -32,7 +33,7 @@
       const gone = [...this.books.keys()].filter(p => !seen.has(p));
       if (gone.length) { gone.forEach(p => this.books.delete(p)); DB.delMany('books', gone); DB.delMany('covers', gone); }
       const todo = list.filter(([p, size, mtime]) => { const b = this.books.get(p); return !b || b.size !== size || b.mtime !== mtime; });
-      if (!todo.length) { this.render(); if (!quiet) toast(`${this.books.size} book${this.books.size === 1 ? '' : 's'} · up to date`); return; }
+      if (!todo.length) { this.render(); if (!quiet) toast(`${this.books.size} book${this.books.size === 1 ? '' : 's'} · up to date`); await Sync.afterScan(); return; }
       const pr = progress('Adding books', todo.length);
       let n = 0;
       const work = async ([p, size, mtime]) => {
@@ -42,7 +43,7 @@
         try {
           if (kind === 'epub') {
             const m = await Epub.meta(p);
-            Object.assign(b, { title: m.title || b.title, author: m.author, authorSort: m.authorSort, series: m.series, seriesIndex: m.seriesIndex, lang: m.lang, publisher: m.publisher, date: m.date, description: m.description, subjects: m.subjects, isbn: m.isbn });
+            Object.assign(b, { title: m.title || b.title, author: m.author, authorSort: m.authorSort, series: m.series, seriesIndex: m.seriesIndex, lang: m.lang, publisher: m.publisher, date: m.date, description: m.description, subjects: m.subjects, isbn: m.isbn, uid: m.uid || '' });
             await this.makeCover(p, m.cover ? Epub.url(p, m.cover) : null);
           } else {
             const info = await Native.call('pdfInfo', { path: p });
@@ -62,6 +63,7 @@
       pr.done();
       this.render();
       toast(`Added ${n} book${n === 1 ? '' : 's'}`, 'ok');
+      await Sync.afterScan();
     },
 
     async makeCover(p, src) {
@@ -310,6 +312,9 @@
         settings.folders.length ? h('div.folders', null, settings.folders.map(f => h('div.folder', null, icon('folder'), h('span.mono', null, f), h('button.icon-btn', { type: 'button', title: 'Remove folder', onclick: async () => { settings.folders = settings.folders.filter(x => x !== f); saveSettings(); draw(); await this.scan(true); } }, icon('x'))))) : h('p.muted', null, 'No folders yet.'),
         btn('Add folder', () => this.addFolder(), { icon: 'plus' }),
         h('label.ck', null, h('input', { type: 'checkbox', checked: settings.skipHidden, onchange: ev => { settings.skipHidden = ev.target.checked; saveSettings(); } }), ' Skip hidden folders (names starting with a dot)'),
+        h('div.sect', null, 'Sync between devices'),
+        h('label.ck', null, h('input', { type: 'checkbox', checked: settings.sync !== false, onchange: ev => { settings.sync = ev.target.checked; saveSettings(); if (settings.sync) Sync.afterScan(); } }), ' Share reading positions and bookmarks'),
+        h('p.muted.small', null, 'Biblio keeps a small “biblio-sync.json” in each book folder. If that folder is kept in step between your devices (for example Google Drive with Autosync or FolderSync), every device picks up where you left off. The latest reading wins.'),
         h('div.sect', null, 'Library'),
         h('p.muted.small', null, `${this.books.size} books · ${[...this.books.values()].filter(b => b.kind === 'epub').length} EPUB · ${[...this.books.values()].filter(b => b.kind === 'pdf').length} PDF`),
         btn('Rename & organise files…', () => { UI.topSheet().close(); Meta.organise(this.visible()); }, { icon: 'rename' }),

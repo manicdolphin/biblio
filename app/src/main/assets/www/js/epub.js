@@ -72,6 +72,9 @@
     const subjects = all(md, 'subject').map(txt).filter(Boolean);
     const ids = all(md, 'identifier');
     const isbnEl = ids.find(e => /isbn/i.test((e.getAttribute('opf:scheme') || e.getAttribute('scheme') || '') + ' ' + e.textContent)) || ids.find(e => /^(97[89])?\d{9}[\dX]$/i.test(txt(e).replace(/[-\s]/g, '')));
+    const uidName = opf.documentElement && opf.documentElement.getAttribute('unique-identifier');
+    const uidEl = ids.find(e => uidName && e.getAttribute('id') === uidName) || ids[0];
+    const uid = uidEl ? txt(uidEl) : '';
     const isbn = isbnEl ? txt(isbnEl).replace(/^urn:isbn:/i, '').replace(/^isbn:?/i, '').trim() : '';
     return {
       title: txt(first(md, 'title')),
@@ -82,7 +85,7 @@
       date: txt(first(md, 'date')),
       description: desc.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
       series, seriesIndex: seriesIndex ? parseFloat(seriesIndex) : null,
-      subjects, isbn
+      subjects, isbn, uid
     };
   }
 

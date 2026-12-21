@@ -36,12 +36,13 @@
       }
       return false;
     },
-    onPause() { if (Reader.entry) Reader.savePos(); },
+    onPause() { if (Reader.entry) Reader.savePos().then(() => Sync.flush(Reader.entry && Reader.entry.p)); },
     async onResume() {
       const was = !$('#grant').hidden;
       const ok = await checkAccess();
       if (was && ok && UI.settings.folders.length) Library.scan(true);
       else if (!Reader.entry && UI.settings.folders.length) Library.scan(true);
+      else if (Reader.entry) Reader.checkSync();
     }
   };
   document.addEventListener('DOMContentLoaded', init);

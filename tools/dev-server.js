@@ -128,6 +128,7 @@ const methods = {
   immersive: () => true, keepAwake: () => true, volumeKeys: () => true, brightness: () => true,
   pdfInfo: ({ path: p }) => pdfInfo(p),
   delete: ({ path: p }) => { if (fs.existsSync(p)) fs.unlinkSync(p); return true; },
+  deviceName: () => process.env.DEVICE || 'Test device',
   readText: ({ path: p }) => fs.readFileSync(p, 'utf8'),
   writeText: ({ path: p, text }) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return true; },
   move: ({ from, to }) => { if (fs.existsSync(to) && from.toLowerCase() !== to.toLowerCase()) throw new Error(path.basename(to) + ' already exists'); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); const st = fs.statSync(to); return { size: st.size, mtime: Math.floor(st.mtimeMs) }; },
