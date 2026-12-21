@@ -319,6 +319,7 @@
         h('p.muted.small', null, 'Biblio keeps a small “biblio-sync.json” in each book folder. If that folder is kept in step between your devices (for example Google Drive with Autosync or FolderSync), every device picks up where you left off. The latest reading wins.'),
         h('div.sect', null, 'Library'),
         h('p.muted.small', null, `${this.books.size} books · ${[...this.books.values()].filter(b => b.kind === 'epub').length} EPUB · ${[...this.books.values()].filter(b => b.kind === 'pdf').length} PDF`),
+        btn('Details from file names…', () => { UI.topSheet().close(); Meta.fromFilename(this.visible()); }, { icon: 'file2tag' }),
         btn('Rename & organise files…', () => { UI.topSheet().close(); Meta.organise(this.visible()); }, { icon: 'rename' }),
         h('p.muted.small', null, 'Renames the books currently shown (after any search or filter) using a naming pattern, optionally into Author / Series folders.'),
         btn('Bin…', () => { UI.topSheet().close(); this.binSheet(); }, { icon: 'trash' }),

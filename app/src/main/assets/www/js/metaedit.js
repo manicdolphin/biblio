@@ -57,7 +57,7 @@
       nl(); md.appendChild(e); return e;
     };
     const addMeta = attrs => { const m = opf.createElementNS(OPF, 'meta'); for (const [k, v] of Object.entries(attrs)) { if (k === '#text') m.textContent = v; else m.setAttribute(k, v); } nl(); md.appendChild(m); return m; };
-    const setOne = (local, value) => { dcEls(local).forEach(e => { removeRefines(e.id); e.remove(); }); if (value) add(local, value); };
+    const setOne = (local, value) => { if (value === undefined) return; dcEls(local).forEach(e => { removeRefines(e.id); e.remove(); }); if (value) add(local, value); };
 
     // title (keep the first element and its id, drop other titles)
     const titles = dcEls('title');
@@ -75,18 +75,20 @@
     });
     setOne('publisher', f.publisher);
     setOne('date', f.date);
-    setOne('language', f.lang || 'en');
+    setOne('language', f.lang === undefined ? undefined : (f.lang || 'en'));
     setOne('description', f.description);
-    dcEls('subject').forEach(e => e.remove());
-    f.subjects.forEach(s => add('subject', s));
+    if (Array.isArray(f.subjects)) { dcEls('subject').forEach(e => e.remove()); f.subjects.forEach(s => add('subject', s)); }
     // ISBN: update an existing ISBN identifier, otherwise add one (the package's unique identifier is never touched)
     const uid = pkg.getAttribute('unique-identifier');
     const isbnEl = dcEls('identifier').find(e => e.id !== uid && /isbn/i.test((e.getAttributeNS(OPF, 'scheme') || e.getAttribute('opf:scheme') || '') + ' ' + e.textContent));
-    if (f.isbn) { if (isbnEl) isbnEl.textContent = v3 ? 'urn:isbn:' + f.isbn : f.isbn; else add('identifier', v3 ? 'urn:isbn:' + f.isbn : f.isbn, v3 ? {} : { 'opf:scheme': 'ISBN' }); }
+    if (f.isbn === undefined) { /* unchanged */ }
+    else if (f.isbn) { if (isbnEl) isbnEl.textContent = v3 ? 'urn:isbn:' + f.isbn : f.isbn; else add('identifier', v3 ? 'urn:isbn:' + f.isbn : f.isbn, v3 ? {} : { 'opf:scheme': 'ISBN' }); }
     else if (isbnEl) isbnEl.remove();
     // series: calibre's metas (read by almost every reader) plus EPUB 3 collections
+    if (f.series !== undefined) {
     metas().filter(m => /^calibre:series(_index)?$/.test(m.getAttribute('name') || '')).forEach(m => m.remove());
     metas().filter(m => m.getAttribute('property') === 'belongs-to-collection').forEach(m => { removeRefines(m.id); m.remove(); });
+    }
     if (f.series) {
       addMeta({ name: 'calibre:series', content: f.series });
       if (f.seriesIndex !== '' && f.seriesIndex != null) addMeta({ name: 'calibre:series_index', content: String(f.seriesIndex) });
@@ -226,6 +228,15 @@
         h('div.efields', null,
           field('Title', F.title), field('Author', F.author), field('Sort author as', F.authorSort),
           h('div.row2', null, h('div.grow', null, field('Series', F.series)), h('div.idx', null, field('Number', F.seriesIndex))))),
+      btn('From file name', () => {
+        const got = parseName(settings.parsePattern || '%author% - %title%', b.p);
+        if (!got) { toast(`“${Core.baseName(b.p)}” doesn’t match the pattern ${settings.parsePattern || '%author% - %title%'}. Change it in Library settings → Details from file names.`, 'err', 6000); return; }
+        if (got.title) F.title.value = got.title;
+        if (got.author) { F.author.value = got.author; F.authorSort.value = got.authorsort || surnameFirst(got.author); }
+        if (got.series) F.series.value = got.series; if (got.index) F.seriesIndex.value = got.index;
+        if (got.year) F.date.value = got.year; if (got.publisher) F.publisher.value = got.publisher; if (got.isbn) F.isbn.value = got.isbn;
+        preview(); toast('Filled in from the file name — check and Save', 'ok');
+      }, { icon: 'file2tag' }),
       btn('Look up details online', () => lookupSheet(values(), r => { fill(r); if (r.cover && !cover) fetchImage(r.cover).then(c => { cover = c; showCover(); }).catch(() => {}); }), { icon: 'globe' }),
       h('div.row2', null, h('div.grow', null, field('Publisher', F.publisher)), h('div.grow', null, field('Published', F.date))),
       h('div.row2', null, h('div.grow', null, field('ISBN', F.isbn)), h('div.idx', null, field('Language', F.lang))),
@@ -336,5 +347,117 @@
     draw();
   }
 
-  window.Meta = { edit, organise, formatName, targetPath, lookup };
+  // ---------------------------------------------------------------- details from file names
+  const PARSE_TOKENS = { author: '(.+?)', authorsort: '(.+?)', title: '(.+?)', series: '(.+?)', index: '(\\d+(?:\\.\\d+)?)', year: '(\\d{4})', publisher: '(.+?)', isbn: '((?:97[89][- ]?)?(?:\\d[- ]?){9}[\\dXx])', ignore: '(?:.*?)' };
+  function compile(pattern) {
+    const names = [];
+    let re = '';
+    const parts = pattern.split(/(%[a-z]+%)/);
+    parts.forEach(part => {
+      const m = /^%([a-z]+)%$/.exec(part);
+      if (m && PARSE_TOKENS[m[1]] != null) { if (m[1] !== 'ignore') names.push(m[1]); re += PARSE_TOKENS[m[1]]; }
+      else re += part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+    });
+    return { re: new RegExp('^' + re + '$', 'i'), names, depth: pattern.split('/').length };
+  }
+  const tidy = s => String(s).replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  function parseName(pattern, p) {
+    const c = compile(pattern);
+    const segs = Core.stripExt(p).split('/');
+    const rel = segs.slice(-c.depth).join('/');
+    const m = c.re.exec(rel);
+    if (!m) return null;
+    const out = {};
+    c.names.forEach((n, i) => { const v = tidy(m[i + 1] || ''); if (v) out[n] = v; });
+    // "Surname, First" in either token is the sort form; "First Surname" is the display form
+    const sortForm = v => /^[^,]{1,40},\s*[^,]{1,40}$/.test(v);
+    const name = out.author || out.authorsort;
+    if (name) {
+      if (/^[\d\s._-]+$/.test(name)) return null; // a number where a name should be: not this pattern
+      if (sortForm(name)) { out.authorsort = name.replace(/\s*,\s*/, ', '); out.author = name.split(',').map(x => x.trim()).reverse().join(' '); }
+      else { out.author = name; out.authorsort = out.authorsort && sortForm(out.authorsort) ? out.authorsort : surnameFirst(name.split(/\s*&\s*/)[0]); }
+    }
+    if (out.isbn) out.isbn = out.isbn.replace(/[^\dXx]/g, '').toUpperCase();
+    return out;
+  }
+
+  function fromFilename(books) {
+    let pattern = settings.parsePattern || '%author% - %title%';
+    let mode = settings.parseMode || 'replace';
+    const pin = h('input.mono', { type: 'text', value: pattern, spellcheck: false, autocapitalize: 'off', oninput: ev => { pattern = ev.target.value; draw(); } });
+    const list = h('div.preview');
+    const summary = h('div.psum');
+    let plan = [];
+    const label = { author: 'Author', authorsort: 'Sort as', title: 'Title', series: 'Series', index: '#', year: 'Year', publisher: 'Publisher', isbn: 'ISBN' };
+    const draw = () => {
+      plan = books.map(b => {
+        const got = parseName(pattern, b.p);
+        if (!got) return { b, got: null };
+        const cur = { author: b.author, authorsort: b.authorSort, title: b.title, series: b.series, index: b.seriesIndex != null ? String(b.seriesIndex) : '', year: (String(b.date || '').match(/\d{4}/) || [''])[0], publisher: b.publisher, isbn: b.isbn };
+        const ch = {};
+        for (const [k, v] of Object.entries(got)) if (mode === 'replace' ? String(cur[k] || '') !== v : !cur[k]) ch[k] = v;
+        return { b, got, ch };
+      });
+      const ok = plan.filter(x => x.got && Object.keys(x.ch).length), miss = plan.filter(x => !x.got);
+      summary.textContent = `${ok.length} to update · ${miss.length} don’t match the pattern · ${plan.length - ok.length - miss.length} unchanged`;
+      list.replaceChildren(...plan.slice(0, 300).map(x => h('div.pv' + (x.got ? '' : '.dup'), null,
+        h('div.old.mono', null, Core.baseName(x.b.p)),
+        h('div.new', null, !x.got ? 'Doesn’t match the pattern' : Object.keys(x.ch).length ? Object.entries(x.ch).map(([k, v]) => `${label[k]}: ${v}`).join(' · ') : 'Already matches'))));
+      s.setFoot([btn('Cancel', () => s.close()), btn(`Update ${ok.length}`, apply, { cls: 'primary', icon: 'check', disabled: !ok.length })]);
+    };
+    const apply = async () => {
+      settings.parsePattern = pattern; settings.parseMode = mode; saveSettings();
+      const go = plan.filter(x => x.got && Object.keys(x.ch).length);
+      s.close();
+      const pr = progress('Updating details', go.length);
+      const fails = []; let n = 0;
+      for (const x of go) {
+        if (pr.cancelled) break;
+        try { await applyDetails(x.b, x.ch); } catch (e) { fails.push(`${Core.baseName(x.b.p)}: ${e.message}`); }
+        pr.set(++n);
+      }
+      pr.done(); Library.render();
+      if (fails.length) sheet(`${fails.length} not updated`, [h('div.errlist', null, fails.map(f => h('div.mono.small', null, f)))], [btn('OK', () => UI.topSheet().close(), { cls: 'primary' })], { small: true });
+      else toast(`Updated ${n} book${n === 1 ? '' : 's'}`, 'ok');
+    };
+    const tok = t => h('button.chip.tok', { type: 'button', onclick: () => { const i = pin.selectionStart ?? pin.value.length; pin.value = pin.value.slice(0, i) + `%${t}%` + pin.value.slice(pin.selectionEnd ?? i); pattern = pin.value; pin.focus(); draw(); } }, `%${t}%`);
+    const s = sheet('Details from file names', [
+      field('File name pattern', pin, 'Match the way your files are named. Use / to read folder names too, and %ignore% to skip a part.'),
+      h('div.chips', null, Object.keys(PARSE_TOKENS).map(tok)),
+      h('div.chips', null, ['%author% - %title%', '%title% - %author%', '%authorsort% - %title%', '%author% - %series% %index% - %title%', '%author%/%title%', '%author%/%series%/%index% - %title%', '%title% (%year%)'].map(p => h('button.chip', { type: 'button', onclick: () => { pin.value = pattern = p; draw(); } }, p))),
+      seg([['replace', 'Replace details'], ['empty', 'Only fill empty fields']], mode, v => { mode = v; draw(); }),
+      h('div.sect', null, 'Preview ', summary), list,
+      h('p.muted.small', null, 'EPUB details are written into the files (a copy of each previous file is kept); PDF details are kept in Biblio’s library.')
+    ], [], { wide: true });
+    draw();
+  }
+
+  // write a few changed fields into a book
+  async function applyDetails(b, ch) {
+    const nb = Object.assign({}, b);
+    if (ch.title) nb.title = ch.title;
+    if (ch.author) nb.author = ch.author;
+    if (ch.authorsort) nb.authorSort = ch.authorsort;
+    if (ch.series) nb.series = ch.series;
+    if (ch.index) nb.seriesIndex = parseFloat(ch.index);
+    if (ch.year) nb.date = /\d{4}/.test(String(b.date || '')) ? String(b.date).replace(/\d{4}/, ch.year) : ch.year;
+    if (ch.publisher) nb.publisher = ch.publisher;
+    if (ch.isbn) nb.isbn = ch.isbn;
+    if (b.kind === 'epub') {
+      const f = {
+        title: nb.title, authors: String(nb.author || '').split(/\s*&\s*|\s*;\s*/).filter(Boolean), authorSort: nb.authorSort || '',
+        series: ch.series !== undefined || ch.index !== undefined ? (nb.series || '') : undefined,
+        seriesIndex: nb.seriesIndex != null ? String(nb.seriesIndex) : '',
+        publisher: ch.publisher, date: ch.year ? nb.date : undefined, isbn: ch.isbn, lang: undefined, description: undefined, subjects: undefined
+      };
+      const r = await writeEpub(b, f, null);
+      nb.size = r.size; nb.mtime = r.mtime;
+    } else {
+      nb.user = Object.assign({}, b.user || {}, { title: nb.title, author: nb.author, authorSort: nb.authorSort, series: nb.series, seriesIndex: nb.seriesIndex, publisher: nb.publisher, date: nb.date, isbn: nb.isbn });
+    }
+    await Library.update(nb);
+    return nb;
+  }
+
+  window.Meta = { edit, organise, fromFilename, parseName, formatName, targetPath, lookup };
 })();
