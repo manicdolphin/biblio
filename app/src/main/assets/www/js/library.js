@@ -16,6 +16,11 @@
 
     async init() {
       await Sync.init();
+      if (!settings.libraryStart) {
+        const all = await DB.getAll('books');
+        settings.libraryStart = all.length ? Math.max(...all.map(b => b.added || 0)) : 0;
+        saveSettings();
+      }
       (await DB.getAll('books')).forEach(b => this.books.set(b.p, b));
       // positions are keyed by path; read them per book
       await Promise.all([...this.books.keys()].map(async p => { const r = await DB.get('pos', p); if (r) this.pos.set(p, r); }));
@@ -34,6 +39,7 @@
       if (gone.length) { gone.forEach(p => this.books.delete(p)); DB.delMany('books', gone); DB.delMany('covers', gone); }
       const todo = list.filter(([p, size, mtime]) => { const b = this.books.get(p); return !b || b.size !== size || b.mtime !== mtime; });
       if (!todo.length) { this.render(); if (!quiet) toast(`${this.books.size} book${this.books.size === 1 ? '' : 's'} · up to date`); await Sync.afterScan(); return; }
+      if (!settings.libraryStart) { settings.libraryStart = Date.now() + 10 * 60e3; saveSettings(); }
       const pr = progress('Adding books', todo.length);
       let n = 0;
       const work = async ([p, size, mtime]) => {
@@ -160,7 +166,9 @@
     refresh() { this.render(); },
 
     // ---------------------------------------------------------------- filtering & grouping
-    state(b) { const r = this.pos.get(b.p); if (!r) return 'unread'; if (r.finished) return 'finished'; return r.pct > 0.003 ? 'reading' : 'unread'; },
+    // opened at all counts as reading; "new" is an unopened book added in the last 14 days (not part of the first import)
+    state(b) { const r = this.pos.get(b.p); if (!r) return 'unread'; if (r.finished) return 'finished'; return 'reading'; },
+    isNew(b) { const start = settings.libraryStart || 0; return b.added > start + 3600e3 && Date.now() - b.added < 14 * 864e5; },
     visible() {
       const q = this.q.toLowerCase();
       let list = [...this.books.values()];
@@ -209,7 +217,7 @@
         return;
       }
       const list = this.visible();
-      const recent = !this.q && settings.filter === 'all' ? [...this.books.values()].filter(b => { const r = this.pos.get(b.p); return r && !r.finished && r.pct > 0.003; }).sort((a, b) => this.pos.get(b.p).t - this.pos.get(a.p).t).slice(0, 12) : [];
+      const recent = !this.q && settings.filter === 'all' ? [...this.books.values()].filter(b => { const r = this.pos.get(b.p); return r && !r.finished; }).sort((a, b) => this.pos.get(b.p).t - this.pos.get(a.p).t).slice(0, 12) : [];
       const counts = { reading: 0, unread: 0, finished: 0 };
       this.books.forEach(b => counts[this.state(b)]++);
       const filters = [['all', `All ${this.books.size}`], ['reading', `Reading ${counts.reading}`], ['unread', `Unread ${counts.unread}`], ['finished', `Finished ${counts.finished}`], ['epub', 'EPUB'], ['pdf', 'PDF']];
@@ -243,7 +251,7 @@
     progressEl(b) {
       const r = this.pos.get(b.p), st = this.state(b);
       if (st === 'finished') return h('div.status.done', null, icon('check'), 'Finished');
-      if (st === 'unread') return h('div.status.new', null, 'New');
+      if (st === 'unread') return this.isNew(b) ? h('div.status.new', null, 'New') : h('div.status', null, 'Unread');
       return h('div.pbar2', null, h('div', { style: `width:${Math.round(r.pct * 100)}%` }), h('span', null, Math.round(r.pct * 100) + '%'));
     },
     card(b, io) {
