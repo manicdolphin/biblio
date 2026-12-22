@@ -50,7 +50,7 @@
         try {
           if (kind === 'epub') {
             const m = await Epub.meta(p);
-            Object.assign(b, { title: m.title || b.title, author: m.author, authorSort: m.authorSort, series: m.series, seriesIndex: m.seriesIndex, lang: m.lang, publisher: m.publisher, date: m.date, description: m.description, subjects: m.subjects, isbn: m.isbn, uid: m.uid || '' });
+            Object.assign(b, { title: m.title || b.title, author: m.author, authorSort: m.authorSort, series: m.series, seriesIndex: m.seriesIndex, lang: m.lang, publisher: m.publisher, date: m.date, description: m.description, subjects: m.subjects, isbn: m.isbn, uid: m.uid || '', problem: m.problem || '' });
             await this.makeCover(p, m.cover ? Epub.url(p, m.cover) : null);
           } else {
             const info = await Native.call('pdfInfo', { path: p });
@@ -294,7 +294,12 @@
             h('div.dk', null, st === 'finished' ? 'Finished' : st === 'reading' ? `${Math.round(r.pct * 100)}% read · ${ago(r.t)}` : 'Not started'),
             h('div.mono.small.muted', null, b.p))),
         b.description ? h('p.desc', null, b.description) : null,
-        b.err ? h('p.err', null, b.err) : null
+        b.err ? h('p.err', null, b.err) : null,
+        b.problem ? h('div.fixbox', null, h('p', null, `This EPUB is damaged: ${b.problem}. Biblio can still read it, but other apps may not.`),
+          btn('Repair file', async () => {
+            try { const r = await Epub.repair(b.p); const nb = Object.assign({}, b, { size: r.size, mtime: r.mtime, problem: '' }); await this.update(nb); s.close(); toast('Repaired — a copy of the old file is kept', 'ok'); this.render(); }
+            catch (e) { toast('Could not repair: ' + e.message, 'err', 5000); }
+          }, { icon: 'check', cls: 'small' })) : null
       ], [
         btn('Delete', async () => { if (await this.deleteBook(b)) s.close(); }, { icon: 'trash', cls: 'danger-ghost' }),
         btn('Edit', () => { s.close(); Meta.edit(b); }, { icon: 'edit' }),
@@ -327,6 +332,13 @@
         h('p.muted.small', null, 'Biblio keeps a small “biblio-sync.json” in each book folder. If that folder is kept in step between your devices (for example Google Drive with Autosync or FolderSync), every device picks up where you left off. The latest reading wins.'),
         h('div.sect', null, 'Library'),
         h('p.muted.small', null, `${this.books.size} books · ${[...this.books.values()].filter(b => b.kind === 'epub').length} EPUB · ${[...this.books.values()].filter(b => b.kind === 'pdf').length} PDF`),
+        [...this.books.values()].some(b => b.problem) ? btn(`Repair ${[...this.books.values()].filter(b => b.problem).length} damaged EPUB(s)`, async () => {
+          const bad = [...this.books.values()].filter(b => b.problem);
+          UI.topSheet().close();
+          const pr = progress('Repairing', bad.length); let n = 0, fails = 0;
+          for (const b of bad) { try { const r = await Epub.repair(b.p); await this.update(Object.assign({}, b, { size: r.size, mtime: r.mtime, problem: '' })); } catch (e) { fails++; } pr.set(++n); }
+          pr.done(); this.render(); toast(fails ? `Repaired ${n - fails}, ${fails} could not be repaired` : `Repaired ${n} book${n === 1 ? '' : 's'}`, fails ? 'err' : 'ok');
+        }, { icon: 'check' }) : null,
         btn('Details from file names…', () => { UI.topSheet().close(); Meta.fromFilename(this.visible()); }, { icon: 'file2tag' }),
         btn('Rename & organise files…', () => { UI.topSheet().close(); Meta.organise(this.visible()); }, { icon: 'rename' }),
         h('p.muted.small', null, 'Renames the books currently shown (after any search or filter) using a naming pattern, optionally into Author / Series folders.'),

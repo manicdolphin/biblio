@@ -41,7 +41,7 @@
 
   // ---------------------------------------------------------------- writing an EPUB's package file
   async function writeEpub(b, f, cover) {
-    const { opf, opfPath, base } = await Epub.opfOf(b.p);
+    const { opf, opfPath, base, problem } = await Epub.opfOf(b.p);
     const pkg = opf.documentElement;
     const v3 = String(pkg.getAttribute('version') || '2').startsWith('3');
     const md = Epub.first(opf, 'metadata');
@@ -130,6 +130,7 @@
     let xml = new XMLSerializer().serializeToString(opf);
     if (!/^<\?xml/.test(xml)) xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + xml;
     files.unshift({ name: opfPath, text: xml });
+    if (problem) files.push({ name: 'META-INF/container.xml', text: Epub.CONTAINER(opfPath) });
     return Native.call('epubWrite', { path: b.p, files });
   }
 

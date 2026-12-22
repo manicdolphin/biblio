@@ -40,13 +40,36 @@
   const first = (root, local) => all(root, local)[0] || null;
   const txt = e => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
 
+  const CONTAINER = opfPath => `<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">\n  <rootfiles>\n    <rootfile full-path="${opfPath.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" media-type="application/oebps-package+xml"/>\n  </rootfiles>\n</container>\n`;
+
+  // where the package file is: container.xml says so; if it is missing or wrong, find the .opf ourselves
   async function opfOf(book) {
-    const cont = parseXml(await fetchText(book, 'META-INF/container.xml'));
-    const rf = first(cont, 'rootfile');
-    const opfPath = rf && rf.getAttribute('full-path');
-    if (!opfPath) throw new Error('Not a valid EPUB (no package file)');
-    const opf = parseXml(await fetchText(book, opfPath));
-    return { opf, opfPath, base: dirOf(opfPath) };
+    let opfPath = '', problem = '';
+    try {
+      const cont = parseXml(await fetchText(book, 'META-INF/container.xml'));
+      const rf = all(cont, 'rootfile').find(r => /\.opf$/i.test(r.getAttribute('full-path') || '')) || first(cont, 'rootfile');
+      opfPath = rf ? rf.getAttribute('full-path') || '' : '';
+      if (!opfPath) problem = 'container.xml does not name the package file';
+    } catch (e) { problem = 'container.xml is missing'; }
+    let opf = null;
+    if (opfPath) { try { opf = parseXml(await fetchText(book, opfPath)); if (!first(opf, 'package') && !first(opf, 'metadata')) opf = null; } catch (e) { opf = null; } if (!opf) problem = problem || `container.xml points to ${opfPath}, which is missing`; }
+    if (!opf) {
+      const list = await entries(book);
+      const cands = list.filter(n => /\.opf$/i.test(n)).sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length);
+      if (!cands.length) throw new Error('Not a valid EPUB: no package (.opf) file inside');
+      opfPath = cands[0];
+      opf = parseXml(await fetchText(book, opfPath));
+    }
+    return { opf, opfPath, base: dirOf(opfPath), problem };
+  }
+  async function entries(book) {
+    const info = await (await fetch('/fs/zipinfo?p=' + encodeURIComponent(book))).text();
+    return info.split('\n').map(l => l.slice(0, l.lastIndexOf('\t'))).filter(Boolean);
+  }
+  // write a correct container.xml (and mimetype) into the file so every reader can open it
+  async function repair(book) {
+    const { opfPath } = await opfOf(book);
+    return Native.call('epubWrite', { path: book, files: [{ name: 'META-INF/container.xml', text: CONTAINER(opfPath) }] });
   }
 
   function metadata(opf, base) {
@@ -112,8 +135,9 @@
 
   // quick read for the library: metadata + cover path
   async function meta(book) {
-    const { opf, base, opfPath } = await opfOf(book);
+    const { opf, base, opfPath, problem } = await opfOf(book);
     const md = metadata(opf, base);
+    md.problem = problem;
     const items = manifest(opf, base);
     md.cover = coverOf(opf, items);
     md.opfPath = opfPath; md.base = base;
@@ -188,5 +212,5 @@
     return Object.assign(md, { path: book, kind: 'epub', opfPath, base, items, spine, total, toc, cover: coverOf(opf, items), url: entry => url(book, entry) });
   }
 
-  window.Epub = { open, meta, url, resolve, dirOf, b64url, opfOf, all, first, fetchText };
+  window.Epub = { open, meta, url, resolve, dirOf, b64url, opfOf, all, first, fetchText, repair, CONTAINER };
 })();

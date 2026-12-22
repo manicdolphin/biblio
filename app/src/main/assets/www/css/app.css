@@ -316,3 +316,5 @@ body.reading #libView { visibility: hidden; }
 .sheet-foot .btn.left { margin-right: auto; }
 .binlist { display: flex; flex-direction: column; }
 .binrow { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+.fixbox { background: rgba(240,170,60,.1); border: 1px solid rgba(240,170,60,.35); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+.fixbox p { margin: 0 0 8px; font-size: 14px; color: var(--fg2); }
