@@ -304,7 +304,7 @@
         btn('Delete', async () => { if (await this.deleteBook(b)) s.close(); }, { icon: 'trash', cls: 'danger-ghost' }),
         btn('Edit', () => { s.close(); Meta.edit(b); }, { icon: 'edit' }),
         st !== 'finished' ? btn('Mark as finished', async () => { const rec = Object.assign({}, r || {}, { pct: r ? r.pct : 1, finished: Date.now(), t: Date.now() }); await DB.put('pos', rec, b.p); this.pos.set(b.p, rec); s.close(); this.render(); }, { icon: 'check' }) : null,
-        st !== 'unread' ? btn('Reset progress', async () => { if (!(await confirmBox('Reset progress?', 'Your place and bookmarks in this book will be cleared.', 'Reset', true))) return; await DB.del('pos', b.p); this.pos.delete(b.p); s.close(); this.render(); }, { icon: 'undo' }) : null,
+        st !== 'unread' ? btn('Reset progress', async () => { if (!(await confirmBox('Reset progress?', 'Your place and bookmarks in this book will be cleared.', 'Reset', true))) return; await DB.del('pos', b.p); this.pos.delete(b.p); await Sync.reset(b.p); s.close(); this.render(); }, { icon: 'undo' }) : null,
         btn('Read', () => { s.close(); this.open(b); }, { cls: 'primary', icon: 'book' })
       ].filter(Boolean), { small: true });
     },

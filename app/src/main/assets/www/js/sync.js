@@ -41,6 +41,10 @@
           const rec = data.books[this.keyOf(b)] || data.books[this.legacyKey(b)];
           if (!rec || !rec.t) continue;
           const local = Library.pos.get(b.p);
+          if (rec.reset) {   // progress was reset (here or elsewhere): forget any older position
+            if (local && (local.t || 0) < rec.t) { await DB.del('pos', b.p); Library.pos.delete(b.p); changed.push({ p: b.p, rec: null }); }
+            continue;
+          }
           if (local && local.t >= rec.t - 500) continue;
           const merged = Object.assign({}, local || {}, { pos: rec.pos, pct: rec.pct, t: rec.t, chapter: rec.chapter || '', marks: rec.marks || [], finished: rec.finished || null, from: rec.dev || '' });
           await DB.put('pos', merged, b.p);
@@ -65,6 +69,18 @@
       data.v = 1; data.updated = Date.now();
       try { await Native.call('writeText', { path: this.file(root), text: JSON.stringify(data) }); } catch (e) { /* folder not writable: ignore */ }
     },
+    // record a reset so other devices (and this one, after a restart) don't bring the old place back
+    async reset(p) {
+      clearTimeout(this._t);
+      if (!this.on) return;
+      const b = Library.books.get(p), root = this.rootOf(p);
+      if (!b || !root) return;
+      const data = await this.read(root);
+      data.books[this.keyOf(b)] = { title: b.title, reset: true, pos: null, pct: 0, t: Date.now(), marks: [], dev: this.device };
+      if (this.keyOf(b) !== this.legacyKey(b)) delete data.books[this.legacyKey(b)];
+      data.v = 1; data.updated = Date.now();
+      try { await Native.call('writeText', { path: this.file(root), text: JSON.stringify(data) }); } catch (e) { /* folder not writable */ }
+    },
     pushSoon(p) { clearTimeout(this._t); this._t = setTimeout(() => this.push(p), 4000); },
     async flush(p) { clearTimeout(this._t); if (p) await this.push(p); },
 
@@ -79,7 +95,11 @@
         try { b.fp = await Native.call('fingerprint', { path: b.p }); b.fpFor = `${b.size}:${b.mtime}`; await DB.put('books', b); } catch (e) { /* unreadable: keep old key */ }
       }
       const ch = await this.pull();
-      if (ch.length) { Library.render(); toast(`Reading positions updated from ${ch[0].rec.from || 'your other device'}${ch.length > 1 ? ` (${ch.length} books)` : ''}`, 'ok', 3500); }
+      if (ch.length) {
+        Library.render();
+        const got = ch.filter(c => c.rec);
+        if (got.length) toast(`Reading positions updated from ${got[0].rec.from || 'your other device'}${got.length > 1 ? ` (${got.length} books)` : ''}`, 'ok', 3500);
+      }
     }
   };
 
