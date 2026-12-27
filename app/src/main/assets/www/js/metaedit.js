@@ -11,13 +11,26 @@
   function tokenValues(b) {
     const first = (b.author || '').split(/\s*(?:&|,| and )\s*/)[0] || '';
     const idx = b.seriesIndex != null && b.seriesIndex !== '' ? Number(b.seriesIndex) : null;
+    // anthologies can list dozens of authors: in a file name more than three becomes "First Author et al."
+    const all = (b.author || '').split(/\s*&\s*|\s*;\s*/).map(x => x.trim()).filter(Boolean);
+    const author = all.length > 3 ? `${all[0]} et al.` : (b.author || '');
     return {
-      author: b.author || 'Unknown author', authorsort: b.authorSort || surnameFirst(first) || 'Unknown author', title: b.title || Core.stripExt(Core.baseName(b.p)),
+      author: author || 'Unknown author', authorsort: b.authorSort || surnameFirst(first) || 'Unknown author', title: b.title || Core.stripExt(Core.baseName(b.p)),
       series: b.series || '', index: idx == null || isNaN(idx) ? '' : (Number.isInteger(idx) ? String(idx).padStart(2, '0') : String(idx)),
       year: (String(b.date || '').match(/\d{4}/) || [''])[0], publisher: b.publisher || '', language: b.lang || '', isbn: b.isbn || ''
     };
   }
   const clean = s => String(s).replace(/\s*:\s*/g, ' - ').replace(/[\\/*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '');
+  // Android allows 255 bytes per file or folder name; cut at a word where possible
+  const utf8 = s => new TextEncoder().encode(s).length;
+  function fitName(s, max) {
+    if (utf8(s) <= max) return s;
+    let out = '';
+    for (const ch of s) { if (utf8(out + ch + '…') > max) break; out += ch; }
+    const sp = out.lastIndexOf(' ');
+    if (sp > out.length * 0.6) out = out.slice(0, sp);
+    return out.replace(/[\s.\-–,&]+$/, '') + '…';
+  }
   function formatName(pattern, b) {
     const v = tokenValues(b);
     const fill = (str, strict) => {
@@ -27,12 +40,15 @@
     };
     // { } sections disappear when a field inside them is empty
     const withOpt = pattern.replace(/\{([^{}]*)\}/g, (m, inner) => fill(inner, true));
-    const path = fill(withOpt, false).split('/').map(seg => clean(seg)).filter(Boolean).join('/');
+    const path = fill(withOpt, false).split('/').map(seg => fitName(clean(seg), 240)).filter(Boolean).join('/');
     return path || clean(v.title);
   }
   function targetPath(b, pattern, base) {
     const ext = (Core.baseName(b.p).match(/\.[^.]+$/) || ['.epub'])[0].toLowerCase();
-    const rel = formatName(pattern, b);
+    let rel = formatName(pattern, b);
+    const segs = rel.split('/');
+    segs[segs.length - 1] = fitName(segs[segs.length - 1], 250 - utf8(ext));
+    rel = segs.join('/');
     const dir = base || Core.dirName(b.p);
     // without a base folder only the file name changes
     return base ? `${dir}/${rel}${ext}` : `${dir}/${rel.split('/').pop()}${ext}`;
@@ -202,7 +218,13 @@
     }
     if (cover) await Library.makeCover(b.p, cover.url);
     await Library.update(nb);
-    if (rename) { const to = targetPath(nb, settings.renamePattern); if (to !== b.p) await Library.moveBook(nb, to); }
+    if (rename) {
+      const to = targetPath(nb, settings.renamePattern);
+      if (to !== b.p) {
+        try { await Library.moveBook(nb, to); }
+        catch (e) { const err = new Error('details saved, but the file could not be renamed: ' + e.message); err.saved = true; throw err; }
+      }
+    }
   }
   async function saveAll(sess) {
     const items = [...sess.pending.entries()];
@@ -212,7 +234,7 @@
       const b = Library.books.get(p);
       if (!b) { fails.push(`${Core.baseName(p)}: no longer in the library`); pr.set(++n); continue; }
       try { await saveOne(b, e.v, e.cover, settings.renameOnSave); sess.pending.delete(p); }
-      catch (err) { fails.push(`${e.v.title || Core.baseName(p)}: ${err.message}`); }
+      catch (err) { if (err.saved) sess.pending.delete(p); fails.push(`${e.v.title || Core.baseName(p)}: ${err.message}`); }
       pr.set(++n);
     }
     pr.done(); Library.render();
