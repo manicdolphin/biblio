@@ -70,6 +70,12 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         }
         "http" -> http(a.getString("url"), a.optBoolean("binary", false))
         "epubWrite" -> epubWrite(File(a.getString("path")), a.getJSONArray("files"))
+        "mkdirs" -> {
+            val d = File(a.getString("path"))
+            if (d.exists() && !d.isDirectory) throw IOException("A file called “${d.name}” is already there")
+            if (!d.isDirectory && !d.mkdirs()) throw IOException("Could not make the folder “${d.name}”")
+            true
+        }
         "move" -> move(File(a.getString("from")), File(a.getString("to")))
         "delete" -> { val f = File(a.getString("path")); if (f.exists() && !f.delete()) throw IOException("Could not delete ${f.name}"); true }
         "rmdirIfEmpty" -> { var d: File? = File(a.getString("path")); val stop = a.optString("stopAt", ""); while (d != null && d.absolutePath != stop && d.isDirectory && (d.list()?.isEmpty() == true)) { d.delete(); d = d.parentFile }; true }
