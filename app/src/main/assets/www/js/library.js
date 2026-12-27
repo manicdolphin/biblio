@@ -339,6 +339,7 @@
           for (const b of bad) { try { const r = await Epub.repair(b.p); await this.update(Object.assign({}, b, { size: r.size, mtime: r.mtime, problem: '' })); } catch (e) { fails++; } pr.set(++n); }
           pr.done(); this.render(); toast(fails ? `Repaired ${n - fails}, ${fails} could not be repaired` : `Repaired ${n} book${n === 1 ? '' : 's'}`, fails ? 'err' : 'ok');
         }, { icon: 'check' }) : null,
+        btn('Edit details of shown books…', () => { UI.topSheet().close(); Meta.batch(this.visible()); }, { icon: 'edit' }),
         btn('Details from file names…', () => { UI.topSheet().close(); Meta.fromFilename(this.visible()); }, { icon: 'file2tag' }),
         btn('Rename & organise files…', () => { UI.topSheet().close(); Meta.organise(this.visible()); }, { icon: 'rename' }),
         h('p.muted.small', null, 'Renames the books currently shown (after any search or filter) using a naming pattern, optionally into Author / Series folders.'),

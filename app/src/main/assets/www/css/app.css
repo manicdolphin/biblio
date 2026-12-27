@@ -318,3 +318,21 @@ body.reading #libView { visibility: hidden; }
 .binrow { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); }
 .fixbox { background: rgba(240,170,60,.1); border: 1px solid rgba(240,170,60,.35); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
 .fixbox p { margin: 0 0 8px; font-size: 14px; color: var(--fg2); }
+
+/* edit: step through books */
+.enav { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
+.enav-mid { flex: 1; min-width: 0; text-align: center; }
+.enav-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.enav .navb { width: 44px; height: 44px; flex: none; }
+.enav .navb:disabled { opacity: .3; }
+/* batch edit */
+.brow { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 8px; }
+.brow > input[type=checkbox] { margin-bottom: 12px; flex: none; }
+.brow.from { align-items: center; margin-top: -2px; }
+.brow.from input { width: 70px; }
+.blist { max-height: 45vh; overflow-y: auto; }
+.bbook { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.bbook.off { opacity: .45; }
+.bbook .bt { font-weight: 600; }
+.bsel { float: right; display: inline-flex; gap: 6px; }
+.enav .edited { color: var(--acc, #d9a35b); }

@@ -184,9 +184,50 @@
   }
 
   // ---------------------------------------------------------------- edit sheet
-  async function edit(b) {
+  // A session steps through a list of books with ‹ ›. Changes are held until Save all writes them in one go.
+  // reuse: the open edit sheet, so stepping swaps its contents instead of opening a new sheet
+  function newSession(b) {
+    let list = Library.visible().map(x => x.p);
+    if (!list.includes(b.p)) list = [b.p];
+    return { list, pending: new Map(), closing: false };
+  }
+  async function saveOne(b, v, cover, rename) {
+    let nb = Object.assign({}, b, { title: v.title, author: v.authors.join(' & '), authorSort: v.authorSort, series: v.series, seriesIndex: v.seriesIndex === '' ? null : parseFloat(v.seriesIndex), publisher: v.publisher, date: v.date, lang: v.lang, isbn: v.isbn });
+    nb.subjects = v.subjects; nb.description = v.description;
+    if (b.kind === 'epub') {
+      const r = await writeEpub(b, v, cover);
+      nb.size = r.size; nb.mtime = r.mtime;
+    } else {
+      nb.user = { title: nb.title, author: nb.author, authorSort: nb.authorSort, series: nb.series, seriesIndex: nb.seriesIndex, publisher: nb.publisher, date: nb.date, lang: nb.lang, isbn: nb.isbn, subjects: nb.subjects, description: nb.description, cover: !!cover || !!(b.user && b.user.cover) };
+    }
+    if (cover) await Library.makeCover(b.p, cover.url);
+    await Library.update(nb);
+    if (rename) { const to = targetPath(nb, settings.renamePattern); if (to !== b.p) await Library.moveBook(nb, to); }
+  }
+  async function saveAll(sess) {
+    const items = [...sess.pending.entries()];
+    const pr = progress('Saving', items.length);
+    const fails = []; let n = 0;
+    for (const [p, e] of items) {
+      const b = Library.books.get(p);
+      if (!b) { fails.push(`${Core.baseName(p)}: no longer in the library`); pr.set(++n); continue; }
+      try { await saveOne(b, e.v, e.cover, settings.renameOnSave); sess.pending.delete(p); }
+      catch (err) { fails.push(`${e.v.title || Core.baseName(p)}: ${err.message}`); }
+      pr.set(++n);
+    }
+    pr.done(); Library.render();
+    if (fails.length) sheet(`${fails.length} not saved`, [h('div.errlist', null, fails.map(f => h('div.mono.small', null, f)))], [btn('OK', () => UI.topSheet().close(), { cls: 'primary' })], { small: true });
+    else toast(n === 1 ? 'Saved' : `Saved ${n} books`, 'ok');
+    return !fails.length;
+  }
+
+  async function edit(b, sess, reuse) {
+    sess = sess || newSession(b);
+    const list = sess.list;
+    const idx = list.indexOf(b.p);
     const epub = b.kind === 'epub';
-    let cover = null; // new cover {b64, mime, url}
+    const held = sess.pending.get(b.p);
+    let cover = held ? held.cover : null; // new cover {b64, mime, url}
     const curCover = await Library.coverUrl(b.p);
     const coverImg = h('img.ecover', { src: curCover || '', alt: '', hidden: !curCover });
     const coverPh = h('div.ecover-ph', { hidden: !!curCover }, 'No cover');
@@ -197,31 +238,58 @@
       lang: inp(b.lang, { placeholder: 'en' }), isbn: inp(b.isbn, { inputmode: 'numeric' }), subjects: inp((b.subjects || []).join(', '), { placeholder: 'Comma separated' }),
       description: h('textarea', { rows: 5 }, b.description || '')
     };
-    F.author.addEventListener('change', () => { if (!F.authorSort.value.trim() || F.authorSort.dataset.auto) { F.authorSort.value = surnameFirst(F.author.value.split(/\s*&\s*/)[0]); F.authorSort.dataset.auto = '1'; } preview(); });
-    const renameCk = h('input', { type: 'checkbox', checked: !!settings.renameOnSave });
+    F.author.addEventListener('change', () => { if (!F.authorSort.value.trim() || F.authorSort.dataset.auto) { F.authorSort.value = surnameFirst(F.author.value.split(/\s*&\s*/)[0]); F.authorSort.dataset.auto = '1'; } changed(); });
+    const renameCk = h('input', { type: 'checkbox', checked: !!settings.renameOnSave, onchange: () => { settings.renameOnSave = renameCk.checked; saveSettings(); } });
     const renameL = h('div.mono.small.muted');
     const values = () => ({
       title: F.title.value.trim(), authors: F.author.value.split(/\s*&\s*|\s*;\s*/).map(s => s.trim()).filter(Boolean), authorSort: F.authorSort.value.trim(),
       series: F.series.value.trim(), seriesIndex: F.seriesIndex.value.trim(), publisher: F.publisher.value.trim(), date: F.date.value.trim(), lang: F.lang.value.trim(),
       isbn: F.isbn.value.replace(/[^\dXx]/g, '').toUpperCase(), subjects: F.subjects.value.split(',').map(s => s.trim()).filter(Boolean), description: F.description.value.trim()
     });
+    const orig = JSON.stringify(values());   // the book as it is on disk
+    if (held) {                               // changes made earlier in this session
+      const v = held.v;
+      Object.assign(F.title, { value: v.title }); F.author.value = v.authors.join(' & '); F.authorSort.value = v.authorSort; F.series.value = v.series; F.seriesIndex.value = v.seriesIndex;
+      F.publisher.value = v.publisher; F.date.value = v.date; F.lang.value = v.lang; F.isbn.value = v.isbn; F.subjects.value = v.subjects.join(', '); F.description.value = v.description;
+    }
     const asBook = v => Object.assign({}, b, { title: v.title, author: v.authors.join(' & '), authorSort: v.authorSort, series: v.series, seriesIndex: v.seriesIndex === '' ? null : parseFloat(v.seriesIndex), publisher: v.publisher, date: v.date, lang: v.lang, isbn: v.isbn });
     const preview = () => { renameL.textContent = '→ ' + Core.baseName(targetPath(asBook(values()), settings.renamePattern)); };
-    Object.values(F).forEach(e => e.addEventListener('input', preview));
+    // keep this book's changes in the session (or drop them if it's back to how it was)
+    const capture = () => {
+      if (cover || JSON.stringify(values()) !== orig) sess.pending.set(b.p, { v: values(), cover });
+      else sess.pending.delete(b.p);
+    };
+    const showCover = () => { coverImg.src = cover ? cover.url : (curCover || ''); coverImg.hidden = !(cover || curCover); coverPh.hidden = !coverImg.hidden; changed(); };
     const fileIn = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async ev => {
       const file = ev.target.files[0]; if (!file) return;
       try { cover = await normaliseImage(new Uint8Array(await file.arrayBuffer()), file.type); showCover(); } catch (e) { toast(e.message, 'err'); }
     } });
-    const showCover = () => { coverImg.src = cover ? cover.url : (curCover || ''); coverImg.hidden = !(cover || curCover); coverPh.hidden = !coverImg.hidden; };
     const fill = r => {
       const set = (k, v) => { if (v) F[k].value = v; };
       set('title', r.title); if (r.authors.length) { F.author.value = r.authors.join(' & '); F.authorSort.value = surnameFirst(r.authors[0]); }
       set('publisher', r.publisher); set('date', r.date); set('lang', r.lang); set('isbn', r.isbn);
       if (r.subjects.length) F.subjects.value = r.subjects.join(', ');
       if (r.description) F.description.value = r.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      preview();
+      changed();
     };
-    const s = sheet('Edit book details', [
+    const many = list.length > 1;
+    const navBtn = (d, ic, title) => h('button.icon-btn.navb', { type: 'button', title, disabled: !list[idx + d], onclick: () => step(d) }, icon(ic));
+    const navInfo = h('div.small');
+    const nav = many ? h('div.enav', null,
+      navBtn(-1, 'back', 'Previous book'),
+      h('div.enav-mid', null, navInfo, h('div.mono.small.muted.enav-name', null, Core.baseName(b.p))),
+      navBtn(1, 'chevron', 'Next book')) : null;
+    const saveBtn = btn('Save', () => finish(), { cls: 'primary', icon: 'check' });
+    // update the counts as you type
+    function changed() {
+      preview(); capture();
+      const n = sess.pending.size;
+      navInfo.replaceChildren(`${idx + 1} of ${list.length}`, sess.pending.has(b.p) ? h('span.edited', null, ' · edited') : '', n ? h('span.muted', null, ` · ${n} to save`) : '');
+      saveBtn.lastChild.textContent = n > 1 ? `Save all ${n}` : 'Save';
+      saveBtn.disabled = !n;
+    }
+    Object.values(F).forEach(e => e.addEventListener('input', changed));
+    const bodyEls = [nav,
       h('div.editgrid', null,
         h('div.ecol', null, coverImg, coverPh, fileIn,
           btn('Gallery', () => fileIn.click(), { icon: 'image', cls: 'small' }),
@@ -236,40 +304,165 @@
         if (got.author) { F.author.value = got.author; F.authorSort.value = got.authorsort || surnameFirst(got.author); }
         if (got.series) F.series.value = got.series; if (got.index) F.seriesIndex.value = got.index;
         if (got.year) F.date.value = got.year; if (got.publisher) F.publisher.value = got.publisher; if (got.isbn) F.isbn.value = got.isbn;
-        preview(); toast('Filled in from the file name — check and Save', 'ok');
+        changed(); toast('Filled in from the file name — check and Save', 'ok');
       }, { icon: 'file2tag' }),
       btn('Look up details online', () => lookupSheet(values(), r => { fill(r); if (r.cover && !cover) fetchImage(r.cover).then(c => { cover = c; showCover(); }).catch(() => {}); }), { icon: 'globe' }),
       h('div.row2', null, h('div.grow', null, field('Publisher', F.publisher)), h('div.grow', null, field('Published', F.date))),
       h('div.row2', null, h('div.grow', null, field('ISBN', F.isbn)), h('div.idx', null, field('Language', F.lang))),
       field('Subjects / tags', F.subjects),
       field('Description', F.description),
-      h('label.ck', null, renameCk, ' Rename the file to match'), renameL,
-      epub ? h('p.muted.small', null, 'Details and cover are saved into the EPUB file, so other apps and calibre see them too. A copy of the previous file is kept.') : h('p.muted.small', null, 'PDF details are kept in Biblio’s library; the PDF file itself is not changed.')
-    ], [btn('Delete', async () => { if (await Library.deleteBook(b)) s.close(); }, { icon: 'trash', cls: 'danger-ghost left' }), btn('Cancel', () => s.close()), btn('Save', async () => {
-      const v = values();
-      if (!v.title) { toast('A title is needed', 'err'); return; }
-      settings.renameOnSave = renameCk.checked; saveSettings();
-      const pr = progress('Saving', 0);
-      try {
-        let nb = asBook(v);
-        nb.subjects = v.subjects; nb.description = v.description;
-        if (epub) {
-          const r = await writeEpub(b, v, cover);
-          nb.size = r.size; nb.mtime = r.mtime;
-          if (cover) await Library.makeCover(b.p, cover.url);
-        } else {
-          nb.user = { title: nb.title, author: nb.author, authorSort: nb.authorSort, series: nb.series, seriesIndex: nb.seriesIndex, publisher: nb.publisher, date: nb.date, lang: nb.lang, isbn: nb.isbn, subjects: nb.subjects, description: nb.description, cover: !!cover };
-          if (cover) await Library.makeCover(b.p, cover.url);
+      h('label.ck', null, renameCk, ' Rename the files to match'), renameL,
+      epub ? h('p.muted.small', null, 'Details and cover are saved into the EPUB file, so other apps and calibre see them too. A copy of the previous file is kept.') : h('p.muted.small', null, 'PDF details are kept in Biblio’s library; the PDF file itself is not changed.'),
+      many ? h('p.muted.small', null, 'Use ‹ › to move between books. Nothing is written until you press Save.') : null,
+      many ? btn(`Set details on all ${list.length} at once…`, async () => { capture(); if (sess.pending.size && !(await settle())) return; sess.closing = true; s.close(); batch(list.map(p => Library.books.get(p)).filter(Boolean)); }, { icon: 'edit', cls: 'small' }) : null
+    ];
+    const show = p => { const nb = Library.books.get(p); if (nb) edit(nb, sess, s); else toast('That book is no longer in the library', 'err'); };
+    const step = d => { const j = idx + d; if (!list[j]) return; capture(); show(list[j]); };
+    const finish = async () => { capture(); if (!sess.pending.size) { sess.closing = true; s.close(); return; } if (await saveAll(sess)) { sess.closing = true; s.close(); } else changed(); };
+    // unsaved changes: save them, throw them away, or carry on editing. Resolves true when it's fine to go on.
+    const settle = async () => {
+      const n = sess.pending.size;
+      const a = await ask3(n === 1 ? 'Save your changes?' : `Save changes to ${n} books?`, n === 1 ? 'You changed one book in this session.' : `You changed ${n} books in this session.`, n > 1 ? `Save all ${n}` : 'Save');
+      if (a === 'cancel') return false;
+      if (a === 'save') return saveAll(sess);
+      sess.pending.clear(); return true;
+    };
+    const foot = [
+      btn('Delete', async () => {
+        if (!(await Library.deleteBook(b))) return;
+        sess.pending.delete(b.p); list.splice(idx, 1);
+        if (list.length) return show(list[Math.min(idx, list.length - 1)]);
+        sess.closing = true; s.close();
+      }, { icon: 'trash', cls: 'danger-ghost left' }),
+      btn('Cancel', async () => { capture(); if (sess.pending.size && !(await settle())) return; sess.closing = true; s.close(); }),
+      saveBtn
+    ];
+    let s = reuse;
+    const onClose = async () => {
+      // closed with × or a tap outside: don't lose held changes
+      if (sess.closing || !sess.pending.size) return;
+      const cur = Library.books.get(list[Math.max(0, list.indexOf(sess.at))]);
+      if (!(await settle()) && cur) edit(cur, sess);
+    };
+    if (s) {
+      s.el.querySelector('.sheet-head h2').textContent = 'Edit book details';
+      s.body.replaceChildren(...bodyEls.filter(Boolean)); s.body.scrollTop = 0; s.setFoot(foot);
+    } else s = sheet('Edit book details', bodyEls.filter(Boolean), foot, { wide: true, onClose: () => onClose() });
+    sess.at = b.p;
+    // the × button closes straight away, so remember this book's latest changes as they're typed
+    changed();
+  }
+
+
+  function ask3(title, msg, saveLabel) {
+    return new Promise(res => {
+      let done = false;
+      const end = v => { done = true; d.close(); res(v); };
+      const d = sheet(title, h('p.muted', null, msg), [btn('Don’t save', () => end('discard'), { cls: 'left' }), btn('Keep editing', () => end('cancel')), btn(saveLabel || 'Save', () => end('save'), { cls: 'primary', icon: 'check' })],
+        { small: true, onClose: () => { if (!done) res('cancel'); } });
+    });
+  }
+
+  // ---------------------------------------------------------------- batch edit: the same details into many books
+  const BATCH = [
+    ['author', 'Author', 'Several authors: separate with &'], ['authorSort', 'Sort author as', 'Surname, First names'], ['series', 'Series', ''],
+    ['publisher', 'Publisher', ''], ['date', 'Published', 'YYYY or YYYY-MM-DD'], ['lang', 'Language', 'en'], ['subjects', 'Subjects / tags', 'Comma separated']
+  ];
+  function batch(books) {
+    if (!books.length) { toast('No books to edit'); return; }
+    const picked = new Set(books.map(b => b.p));
+    const same = k => { const vals = books.map(b => k === 'subjects' ? (b.subjects || []).join(', ') : (b[k] || '')); return vals.every(v => v === vals[0]) ? vals[0] : null; };
+    const F = {}, on = {};
+    const rows = BATCH.map(([k, label, ph]) => {
+      const v = same(k);
+      const ck = h('input', { type: 'checkbox' });
+      const inp = h('input', { type: 'text', value: v || '', placeholder: v === null ? 'Different in each — leave unticked to keep' : ph, oninput: () => { ck.checked = true; on[k] = true; draw(); } });
+      ck.onchange = () => { on[k] = ck.checked; draw(); };
+      F[k] = inp;
+      return h('div.brow', null, ck, h('label.fld.grow', null, h('span.lbl', null, label), inp));
+    });
+    F.author.addEventListener('change', () => { if (on.author && !on.authorSort) { F.authorSort.value = surnameFirst(F.author.value.split(/\s*&\s*/)[0]); on.authorSort = true; rows[1].querySelector('input[type=checkbox]').checked = true; draw(); } });
+    let numMode = 'keep', numFrom = 1;
+    let subjMode = 'replace';
+    const fromIn = h('input', { type: 'text', inputmode: 'decimal', value: '1', style: { width: '70px' }, oninput: e => { numFrom = parseFloat(e.target.value) || 1; draw(); } });
+    const renameCk = h('input', { type: 'checkbox', checked: false, onchange: () => draw() });
+    const listEl = h('div.preview.blist');
+    const summary = h('div.psum');
+    const chosen = () => books.filter(b => picked.has(b.p));
+    const plan = () => {
+      let n = numFrom;
+      return chosen().map(b => {
+        const nb = Object.assign({}, b);
+        for (const [k] of BATCH) {
+          if (!on[k]) continue;
+          const v = F[k].value.trim();
+          if (k === 'subjects') { const add = v.split(',').map(x => x.trim()).filter(Boolean); nb.subjects = subjMode === 'add' ? [...new Set([...(b.subjects || []), ...add])] : add; }
+          else nb[k] = v;
         }
-        await Library.update(nb);
-        if (renameCk.checked) {
-          const to = targetPath(nb, settings.renamePattern);
-          if (to !== b.p) await Library.moveBook(nb, to);
-        }
-        pr.done(); s.close(); toast('Saved', 'ok'); Library.render();
-      } catch (e) { pr.done(); toast('Could not save: ' + e.message, 'err', 6000); }
-    }, { cls: 'primary', icon: 'check' })], { wide: true });
-    preview();
+        if (numMode === 'order') { nb.seriesIndex = n; n += 1; }
+        else if (numMode === 'clear') nb.seriesIndex = null;
+        return nb;
+      });
+    };
+    const anyChange = () => Object.values(on).some(Boolean) || numMode !== 'keep' || renameCk.checked;
+    const draw = () => {
+      const pl = plan(), byP = new Map(pl.map(x => [x.p, x]));
+      summary.textContent = `${picked.size} of ${books.length} ticked`;
+      listEl.replaceChildren(...books.slice(0, 400).map(b => {
+        const nb = byP.get(b.p);
+        const ck = h('input', { type: 'checkbox', checked: picked.has(b.p), onchange: e => { e.target.checked ? picked.add(b.p) : picked.delete(b.p); draw(); } });
+        const after = nb ? [nb.author, nb.series ? nb.series + (nb.seriesIndex != null && nb.seriesIndex !== '' ? ' #' + nb.seriesIndex : '') : ''].filter(Boolean).join(' · ') : '';
+        return h('label.bbook' + (nb ? '' : '.off'), null, ck, h('div.grow', null, h('div.bt', null, b.title || Core.baseName(b.p)),
+          h('div.small.muted', null, nb && anyChange() ? '→ ' + (after || '—') + (renameCk.checked ? '  ·  ' + Core.baseName(targetPath(nb, settings.renamePattern)) : '') : [b.author, b.series ? b.series + (b.seriesIndex ? ' #' + b.seriesIndex : '') : ''].filter(Boolean).join(' · '))));
+      }));
+      s.setFoot([btn('Cancel', () => s.close()), btn(`Save ${picked.size} book${picked.size === 1 ? '' : 's'}`, apply, { cls: 'primary', icon: 'check', disabled: !picked.size || !anyChange() })]);
+    };
+    const apply = async () => {
+      const pl = plan();
+      if (!(await confirmBox('Save changes?', `${pl.length} book${pl.length === 1 ? '' : 's'} will be updated. EPUB details are written into the files (a copy of each previous file is kept); PDF details are kept in Biblio’s library.`, 'Save'))) return;
+      s.close();
+      const pr = progress('Saving details', pl.length);
+      const fails = []; let n = 0;
+      for (const nb of pl) {
+        if (pr.cancelled) break;
+        const b = Library.books.get(nb.p) || nb;
+        try {
+          if (b.kind === 'epub') {
+            const f = {
+              title: nb.title || Core.stripExt(Core.baseName(b.p)), authors: String(nb.author || '').split(/\s*&\s*|\s*;\s*/).map(x => x.trim()).filter(Boolean), authorSort: nb.authorSort || '',
+              series: on.series || numMode !== 'keep' ? (nb.series || '') : undefined, seriesIndex: nb.seriesIndex != null ? String(nb.seriesIndex) : '',
+              publisher: on.publisher ? nb.publisher : undefined, date: on.date ? nb.date : undefined, lang: on.lang ? nb.lang : undefined,
+              subjects: on.subjects ? nb.subjects : undefined, description: undefined, isbn: undefined
+            };
+            const r = await writeEpub(b, f, null);
+            nb.size = r.size; nb.mtime = r.mtime;
+          } else {
+            nb.user = Object.assign({}, b.user || {}, { title: nb.title, author: nb.author, authorSort: nb.authorSort, series: nb.series, seriesIndex: nb.seriesIndex, publisher: nb.publisher, date: nb.date, lang: nb.lang, subjects: nb.subjects });
+          }
+          await Library.update(nb);
+          if (renameCk.checked) { const to = targetPath(nb, settings.renamePattern); if (to !== nb.p) await Library.moveBook(nb, to); }
+        } catch (e) { fails.push(`${Core.baseName(b.p)}: ${e.message}`); }
+        pr.set(++n);
+      }
+      pr.done(); Library.render();
+      if (fails.length) sheet(`${fails.length} not saved`, [h('div.errlist', null, fails.map(f => h('div.mono.small', null, f)))], [btn('OK', () => UI.topSheet().close(), { cls: 'primary' })], { small: true });
+      else toast(`Saved ${n} book${n === 1 ? '' : 's'}`, 'ok');
+    };
+    const fromRow = h('div.brow.from', { hidden: true }, h('span.small', null, 'Start at'), fromIn, h('span.small.muted', null, 'in the order shown below'));
+    const s = sheet(`Set details on ${books.length} books`, [
+      h('p.muted.small', null, 'Tick a field to set it in every ticked book. Unticked fields stay as they are in each book. Titles, ISBNs, descriptions and covers are left alone.'),
+      rows[0], rows[1], rows[2],
+      h('div.fld', null, h('span.lbl', null, 'Number in series'),
+        seg([['keep', 'Keep'], ['order', 'Number in order'], ['clear', 'Clear']], numMode, v => { numMode = v; fromRow.hidden = v !== 'order'; draw(); })),
+      fromRow,
+      rows[3], rows[4], rows[5], rows[6],
+      seg([['replace', 'Replace subjects'], ['add', 'Add to existing']], subjMode, v => { subjMode = v; draw(); }),
+      h('label.ck', null, renameCk, ' Rename the files to match (' + settings.renamePattern + ')'),
+      h('div.sect', null, 'Books ', summary,
+        h('span.bsel', null, h('button.chip', { type: 'button', onclick: () => { books.forEach(b => picked.add(b.p)); draw(); } }, 'All'), h('button.chip', { type: 'button', onclick: () => { picked.clear(); draw(); } }, 'None'))),
+      listEl
+    ], [], { wide: true });
+    draw();
   }
 
   function lookupSheet(q, onPick) {
@@ -460,5 +653,5 @@
     return nb;
   }
 
-  window.Meta = { edit, organise, fromFilename, parseName, formatName, targetPath, lookup };
+  window.Meta = { edit, batch, organise, fromFilename, parseName, formatName, targetPath, lookup };
 })();
