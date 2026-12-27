@@ -114,7 +114,7 @@
     theme: 'sepia', customBg: '#f4ecd8', customFg: '#3b3024', font: 'serif', size: 100, line: 1.5, margin: 2, justify: true, hyphen: true,
     publisherStyles: false, mode: 'page', spread: 'auto', volumeKeys: false, keepAwake: true, immersive: true, brightness: -1,
     // pdf
-    pdfMode: 'page', pdfTint: true,
+    pdfMode: 'page', pdfTint: true, dateFmt: 'ymd',
     // read aloud
     ttsRate: 1.0, ttsPitch: 1.0, ttsVoice: '', ttsFollow: true
   };

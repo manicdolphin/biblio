@@ -21,6 +21,29 @@
     };
   }
   const clean = s => String(s).replace(/\s*:\s*/g, ' - ').replace(/[\\/*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '');
+  // Publishing dates come as 2019, 2019-05-01, 2019-05-01T00:00:00+00:00 (calibre), "May 1, 2019" (Open Library) and so on.
+  // normDate stores them all one way: settings.dateFmt 'ymd' → 2019-05-01 (or as much of it as is known), 'y' → 2019
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  function normDate(s, fmt) {
+    s = String(s || '').trim(); fmt = fmt || settings.dateFmt || 'ymd';
+    if (!s) return '';
+    let y, m, d, x;
+    if ((x = s.match(/^(\d{4})(?:[-/.](\d{1,2})(?:[-/.](\d{1,2}))?)?/))) [, y, m, d] = x;                       // 2019, 2019-05, 2019-05-01T…
+    else if ((x = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/))) [, d, m, y] = x;                             // 01/05/2019 (day first, UK)
+    else {
+      const yr = s.match(/\b(\d{4})\b/); if (!yr) return s;                                                       // nothing we understand: leave it
+      y = yr[1];
+      const mi = MONTHS.findIndex(mn => new RegExp('\\b' + mn, 'i').test(s));
+      if (mi >= 0) { m = String(mi + 1); const dd = s.replace(yr[1], '').match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/); if (dd) d = dd[1]; }   // May 1, 2019 · 1st May 2019
+    }
+    if (+y < 1000) return '';   // calibre writes 0101-01-01 for "unknown"
+    if (fmt === 'y') return y;
+    const p2 = v => String(v).padStart(2, '0');
+    if (m && (+m < 1 || +m > 12)) m = d = undefined;
+    if (d && (+d < 1 || +d > 31)) d = undefined;
+    return [y, m && p2(m), m && d && p2(d)].filter(Boolean).join('-');
+  }
+
   // Android allows 255 bytes per file or folder name; cut at a word where possible
   const utf8 = s => new TextEncoder().encode(s).length;
   function fitName(s, max) {
@@ -265,10 +288,13 @@
     const renameL = h('div.mono.small.muted');
     const values = () => ({
       title: F.title.value.trim(), authors: F.author.value.split(/\s*&\s*|\s*;\s*/).map(s => s.trim()).filter(Boolean), authorSort: F.authorSort.value.trim(),
-      series: F.series.value.trim(), seriesIndex: F.seriesIndex.value.trim(), publisher: F.publisher.value.trim(), date: F.date.value.trim(), lang: F.lang.value.trim(),
+      series: F.series.value.trim(), seriesIndex: F.seriesIndex.value.trim(), publisher: F.publisher.value.trim(), date: normDate(F.date.value), lang: F.lang.value.trim(),
       isbn: F.isbn.value.replace(/[^\dXx]/g, '').toUpperCase(), subjects: F.subjects.value.split(',').map(s => s.trim()).filter(Boolean), description: F.description.value.trim()
     });
-    const orig = JSON.stringify(values());   // the book as it is on disk
+    F.date.addEventListener('change', () => { F.date.value = normDate(F.date.value); });
+    // the book as it is on disk (a date that only needs tidying doesn't count as a change on its own)
+    const orig = JSON.stringify(values());
+    F.date.value = normDate(F.date.value);
     if (held) {                               // changes made earlier in this session
       const v = held.v;
       Object.assign(F.title, { value: v.title }); F.author.value = v.authors.join(' & '); F.authorSort.value = v.authorSort; F.series.value = v.series; F.seriesIndex.value = v.seriesIndex;
@@ -289,7 +315,7 @@
     const fill = r => {
       const set = (k, v) => { if (v) F[k].value = v; };
       set('title', r.title); if (r.authors.length) { F.author.value = r.authors.join(' & '); F.authorSort.value = surnameFirst(r.authors[0]); }
-      set('publisher', r.publisher); set('date', r.date); set('lang', r.lang); set('isbn', r.isbn);
+      set('publisher', r.publisher); set('date', normDate(r.date)); set('lang', r.lang); set('isbn', r.isbn);
       if (r.subjects.length) F.subjects.value = r.subjects.join(', ');
       if (r.description) F.description.value = r.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       changed();
@@ -390,8 +416,10 @@
     ['author', 'Author', 'Several authors: separate with &'], ['authorSort', 'Sort author as', 'Surname, First names'], ['series', 'Series', ''],
     ['publisher', 'Publisher', ''], ['date', 'Published', 'YYYY or YYYY-MM-DD'], ['lang', 'Language', 'en'], ['subjects', 'Subjects / tags', 'Comma separated']
   ];
-  function batch(books) {
+  function batch(books, opts) {
     if (!books.length) { toast('No books to edit'); return; }
+    opts = opts || {};
+    const untidy = b => !!b.date && normDate(b.date) !== b.date;
     const picked = new Set(books.map(b => b.p));
     const same = k => { const vals = books.map(b => k === 'subjects' ? (b.subjects || []).join(', ') : (b[k] || '')); return vals.every(v => v === vals[0]) ? vals[0] : null; };
     const F = {}, on = {};
@@ -408,6 +436,7 @@
     let subjMode = 'replace';
     const fromIn = h('input', { type: 'text', inputmode: 'decimal', value: '1', style: { width: '70px' }, oninput: e => { numFrom = parseFloat(e.target.value) || 1; draw(); } });
     const renameCk = h('input', { type: 'checkbox', checked: false, onchange: () => draw() });
+    const tidyCk = h('input', { type: 'checkbox', checked: !!opts.tidy, onchange: () => draw() });
     const listEl = h('div.preview.blist');
     const summary = h('div.psum');
     const chosen = () => books.filter(b => picked.has(b.p));
@@ -421,19 +450,21 @@
           if (k === 'subjects') { const add = v.split(',').map(x => x.trim()).filter(Boolean); nb.subjects = subjMode === 'add' ? [...new Set([...(b.subjects || []), ...add])] : add; }
           else nb[k] = v;
         }
+        if (on.date) nb.date = normDate(nb.date);
+        else if (tidyCk.checked) nb.date = normDate(b.date);
         if (numMode === 'order') { nb.seriesIndex = n; n += 1; }
         else if (numMode === 'clear') nb.seriesIndex = null;
         return nb;
       });
     };
-    const anyChange = () => Object.values(on).some(Boolean) || numMode !== 'keep' || renameCk.checked;
+    const anyChange = () => Object.values(on).some(Boolean) || numMode !== 'keep' || renameCk.checked || tidyCk.checked;
     const draw = () => {
       const pl = plan(), byP = new Map(pl.map(x => [x.p, x]));
       summary.textContent = `${picked.size} of ${books.length} ticked`;
       listEl.replaceChildren(...books.slice(0, 400).map(b => {
         const nb = byP.get(b.p);
         const ck = h('input', { type: 'checkbox', checked: picked.has(b.p), onchange: e => { e.target.checked ? picked.add(b.p) : picked.delete(b.p); draw(); } });
-        const after = nb ? [nb.author, nb.series ? nb.series + (nb.seriesIndex != null && nb.seriesIndex !== '' ? ' #' + nb.seriesIndex : '') : ''].filter(Boolean).join(' · ') : '';
+        const after = nb ? [nb.author, nb.series ? nb.series + (nb.seriesIndex != null && nb.seriesIndex !== '' ? ' #' + nb.seriesIndex : '') : '', (on.date || tidyCk.checked) && nb.date !== b.date ? (b.date || '—') + ' → ' + (nb.date || '—') : ''].filter(Boolean).join(' · ') : '';
         return h('label.bbook' + (nb ? '' : '.off'), null, ck, h('div.grow', null, h('div.bt', null, b.title || Core.baseName(b.p)),
           h('div.small.muted', null, nb && anyChange() ? '→ ' + (after || '—') + (renameCk.checked ? '  ·  ' + Core.baseName(targetPath(nb, settings.renamePattern)) : '') : [b.author, b.series ? b.series + (b.seriesIndex ? ' #' + b.seriesIndex : '') : ''].filter(Boolean).join(' · '))));
       }));
@@ -453,7 +484,7 @@
             const f = {
               title: nb.title || Core.stripExt(Core.baseName(b.p)), authors: String(nb.author || '').split(/\s*&\s*|\s*;\s*/).map(x => x.trim()).filter(Boolean), authorSort: nb.authorSort || '',
               series: on.series || numMode !== 'keep' ? (nb.series || '') : undefined, seriesIndex: nb.seriesIndex != null ? String(nb.seriesIndex) : '',
-              publisher: on.publisher ? nb.publisher : undefined, date: on.date ? nb.date : undefined, lang: on.lang ? nb.lang : undefined,
+              publisher: on.publisher ? nb.publisher : undefined, date: on.date || (tidyCk.checked && nb.date !== b.date) ? nb.date : undefined, lang: on.lang ? nb.lang : undefined,
               subjects: on.subjects ? nb.subjects : undefined, description: undefined, isbn: undefined
             };
             const r = await writeEpub(b, f, null);
@@ -479,6 +510,7 @@
       fromRow,
       rows[3], rows[4], rows[5], rows[6],
       seg([['replace', 'Replace subjects'], ['add', 'Add to existing']], subjMode, v => { subjMode = v; draw(); }),
+      h('label.ck', null, tidyCk, ` Tidy publishing dates to ${settings.dateFmt === 'y' ? '2019' : '2019-05-01'} (${books.filter(untidy).length} need it)`),
       h('label.ck', null, renameCk, ' Rename the files to match (' + settings.renamePattern + ')'),
       h('div.sect', null, 'Books ', summary,
         h('span.bsel', null, h('button.chip', { type: 'button', onclick: () => { books.forEach(b => picked.add(b.p)); draw(); } }, 'All'), h('button.chip', { type: 'button', onclick: () => { picked.clear(); draw(); } }, 'None'))),
@@ -675,5 +707,5 @@
     return nb;
   }
 
-  window.Meta = { edit, batch, organise, fromFilename, parseName, formatName, targetPath, lookup };
+  window.Meta = { edit, batch, normDate, organise, fromFilename, parseName, formatName, targetPath, lookup };
 })();

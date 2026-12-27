@@ -340,6 +340,11 @@
           pr.done(); this.render(); toast(fails ? `Repaired ${n - fails}, ${fails} could not be repaired` : `Repaired ${n} book${n === 1 ? '' : 's'}`, fails ? 'err' : 'ok');
         }, { icon: 'check' }) : null,
         btn('Edit details of shown books…', () => { UI.topSheet().close(); Meta.batch(this.visible()); }, { icon: 'edit' }),
+        h('div.fld', null, h('span.lbl', null, 'Publishing dates'),
+          UI.seg([['ymd', 'Full date · 2019-05-01'], ['y', 'Year only · 2019']], settings.dateFmt || 'ymd', v => { settings.dateFmt = v; saveSettings(); draw(); }),
+          h('p.muted.small', null, 'Used when you save or look up details. A date given only as a year stays a year.')),
+        (() => { const n = this.visible().filter(b => b.date && Meta.normDate(b.date) !== b.date).length;
+          return n ? btn(`Tidy ${n} publishing date${n === 1 ? '' : 's'} in shown books…`, () => { UI.topSheet().close(); Meta.batch(this.visible().filter(b => b.date && Meta.normDate(b.date) !== b.date), { tidy: true }); }, { icon: 'check' }) : null; })(),
         btn('Details from file names…', () => { UI.topSheet().close(); Meta.fromFilename(this.visible()); }, { icon: 'file2tag' }),
         btn('Rename & organise files…', () => { UI.topSheet().close(); Meta.organise(this.visible()); }, { icon: 'rename' }),
         h('p.muted.small', null, 'Renames the books currently shown (after any search or filter) using a naming pattern, optionally into Author / Series folders.'),
