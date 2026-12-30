@@ -45,13 +45,16 @@
             // badly formed XHTML: parse leniently as HTML and keep relative links working with <base>
             try {
               const text = await (await fetch(src)).text();
-              const html = text.replace(/<\?xml[^>]*>/, '').replace(/<head([^>]*)>/i, `<head$1><base href="${src}">`);
+              const html = text.replace(/<\?xml[^>]*>/, '')
+                .replace(/<(title|script|style|a|b|i|em|strong|span|p|div|td|li)(\s[^<>]*)?\/>/gi, '<$1$2></$1>') // HTML ignores the "/" in <title/> and would swallow the page
+                .replace(/<head([^>]*)>/i, `<head$1><base href="${src}">`);
               await new Promise(r => { this.frame.onload = r; this.frame.srcdoc = html; });
               this.frame.onload = null;
               doc = this.frame.contentDocument;
             } catch (e) { reject(e); return; }
           }
           this.doc = doc; this.s = s;
+          this.softenInline(doc);
           this.wire(doc);
           resolve(doc);
         };
@@ -105,6 +108,8 @@
       if (own) {
         css.push(`body *{color:inherit!important;background-color:transparent!important;border-color:${th.fg}33!important;}`);
         css.push(`a,a *{color:${th.link}!important;}`);
+        // the same colours in a cascade layer: layered !important beats the book's own !important rules
+        css.push(`@layer bib{body *{color:inherit!important;background-color:transparent!important;}a,a *{color:${th.link}!important;}}`);
         if (font.css) css.push(`body,body *:not(code):not(pre):not(kbd):not(samp):not(tt){font-family:${font.css}!important;}`);
         css.push(`body p,body li,body dd,body blockquote,body div:not(:has(*:not(span,a,em,i,b,strong,small,sup,sub,br))),body td{line-height:${st.line}!important;}`);
         if (st.justify) css.push(`body p{text-align:justify!important;}`);
@@ -119,7 +124,10 @@
       if (!d.documentElement.getAttribute('lang') && this.book.lang) d.documentElement.setAttribute('lang', this.book.lang);
       let el = d.getElementById('bib-style');
       if (!el) { el = d.createElement('style'); el.id = 'bib-style'; (d.head || d.documentElement).appendChild(el); }
+      if (!own) css.push(`@layer bib{[data-bib-c="text"]{color:${th.fg}!important;}[data-bib-c="link"]{color:${th.link}!important;}}`);
+      d.querySelectorAll('[data-bib-c]').forEach(e => e.removeAttribute('data-bib-c'));
       el.textContent = css.join('\n');
+      if (!own) this.keepReadable(th);
       // scroll mode: a "next chapter" button at the end of each chapter
       const old = d.querySelector('.bib-next'); if (old) old.remove();
       if (!this.paged && d.body && this.s < this.book.spine.length - 1) {
@@ -128,6 +136,44 @@
         d.body.appendChild(b);
       }
       this.host.style.background = th.bg;
+    }
+
+    // inline style="color:... !important" can't be overruled by any stylesheet, so drop just its !important
+    softenInline(d) {
+      for (const e of d.querySelectorAll('[style*="important" i]')) {
+        if (!e.style) continue;
+        for (const p of ['color', 'background-color']) if (e.style.getPropertyPriority(p)) e.style.setProperty(p, e.style.getPropertyValue(p), '');
+      }
+    }
+
+    // with the book's own colours on, text that would vanish into the page (black on Night) takes the theme's colour
+    keepReadable(th) {
+      const d = this.doc, win = d.defaultView;
+      if (!d.body) return;
+      const parse = c => { const m = /^rgba?\(([^)]+)\)/.exec(c); if (!m) return null; const v = m[1].split(/[\s,/]+/).map(Number); return { rgb: v.slice(0, 3), a: v.length > 3 ? v[3] : 1 }; };
+      const hex = h => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+      const lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const page = hex(th.bg), bgs = new Map();
+      const bgOf = e => {
+        if (!e || e === d.body || e === d.documentElement) return page;
+        if (bgs.has(e)) return bgs.get(e);
+        const c = parse(win.getComputedStyle(e).backgroundColor);
+        const v = c && c.a > 0.5 ? c.rgb : bgOf(e.parentElement);
+        bgs.set(e, v);
+        return v;
+      };
+      const seen = new Set(), fix = [];
+      for (const n of this.textNodes(d.body)) {
+        const e = n.parentElement;
+        if (!e || seen.has(e) || !n.data.trim()) continue;
+        seen.add(e);
+        const c = parse(win.getComputedStyle(e).color);
+        if (!c) continue;
+        const bg = bgOf(e), now = contrast(c.rgb, bg), link = !!e.closest('a[href]');
+        if (now < 3 && contrast(hex(link ? th.link : th.fg), bg) > now) fix.push([e, link ? 'link' : 'text']);
+      }
+      for (const [e, k] of fix) e.setAttribute('data-bib-c', k);
     }
 
     paginate() {

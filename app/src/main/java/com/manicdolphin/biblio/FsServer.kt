@@ -82,7 +82,8 @@ object FsServer {
     }
 
     fun mimeOf(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
-        "xhtml", "xht", "html", "htm" -> if (name.endsWith("htm", true) || name.endsWith("html", true)) "text/html" else "application/xhtml+xml"
+        "xhtml", "xht" -> "application/xhtml+xml"
+        "html", "htm" -> "text/html"
         "css" -> "text/css"
         "jpg", "jpeg" -> "image/jpeg"
         "png" -> "image/png"
