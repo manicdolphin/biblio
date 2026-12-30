@@ -183,9 +183,12 @@
         author: (a, b) => coll.compare(a.authorSort || lastFirst(a.author), b.authorSort || lastFirst(b.author)) || coll.compare(a.series || '', b.series || '') || ((a.seriesIndex || 0) - (b.seriesIndex || 0)) || coll.compare(a.title, b.title),
         added: (a, b) => b.added - a.added,
         // by publishing date; books with no date go last either way
+        // by series name (ignoring a leading "The"), then book number; books not in a series go last, by title
+        series: (a, b) => { const sa = serKey(a), sb = serKey(b); if (!sa || !sb) return (!sa) - (!sb) || coll.compare(a.title, b.title); return coll.compare(sa, sb) || ((a.seriesIndex || 0) - (b.seriesIndex || 0)) || coll.compare(a.title, b.title); },
         published: (a, b) => pubCmp(a, b, 1),
         publishedNew: (a, b) => pubCmp(a, b, -1)
       };
+      const serKey = b => String(b.series || '').trim().replace(/^(the|a|an)\s+/i, '');
       const pub = b => { const m = String(b.date || '').match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/) || String(b.date || '').match(/(\d{4})/); return m && +m[1] >= 1000 ? m.slice(1).map(x => x || '00').join('') : ''; };
       const pubCmp = (a, b, dir) => { const x = pub(a), y = pub(b); if (!x || !y) return (!x) - (!y) || coll.compare(a.title, b.title); return (x < y ? -dir : x > y ? dir : 0) || coll.compare(a.title, b.title); };
       return list.sort(sorts[settings.sort] || sorts.recent);
@@ -241,7 +244,7 @@
           h('div.chips.filters', null, filters.map(([k, l]) => h('button.chip' + (settings.filter === k ? '.on' : ''), { type: 'button', onclick: () => { settings.filter = k; saveSettings(); this.render(); } }, l))),
           h('div.toolrow', null,
             seg([['all', 'All'], ['authors', 'Authors'], ['series', 'Series'], ['folders', 'Folders']], settings.group, v => { settings.group = v; saveSettings(); this.render(); }),
-            h('select.sortsel', { onchange: ev => { settings.sort = ev.target.value; saveSettings(); this.render(); }, 'aria-label': 'Sort' }, [['recent', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['added', 'Added'], ['published', 'Published (oldest)'], ['publishedNew', 'Published (newest)']].map(([v, l]) => h('option', { value: v, selected: settings.sort === v }, l))))),
+            h('select.sortsel', { onchange: ev => { settings.sort = ev.target.value; saveSettings(); this.render(); }, 'aria-label': 'Sort' }, [['recent', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['series', 'Series'], ['added', 'Added'], ['published', 'Published (oldest)'], ['publishedNew', 'Published (newest)']].map(([v, l]) => h('option', { value: v, selected: settings.sort === v }, l))))),
         recent.length ? h('section.continue', null, h('h2.shelf-t', null, 'Continue reading'), h('div.strip', null, recent.map(b => this.continueCard(b, io)))) : null,
         list.length ? h('div.shelves', null, sections) : h('p.muted.pad', null, this.q ? `No books match “${this.q}”.` : 'No books here.'));
     },
