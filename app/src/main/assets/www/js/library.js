@@ -263,19 +263,21 @@
       const meta = [b.author, b.series ? `${b.series}${b.seriesIndex ? ' #' + fmtIdx(b.seriesIndex) : ''}` : ''].filter(Boolean).join(' · ');
       const press = longPress(() => this.details(b));
       if (settings.view === 'list') {
-        return h('button.bookrow', Object.assign({ type: 'button', onclick: () => press.fired || this.open(b) }, press.attrs), this.coverEl(b, io),
+        return h('button.bookrow', Object.assign({ type: 'button', onclick: () => press.fired || this.tap(b) }, press.attrs), this.coverEl(b, io),
           h('div.br-meta', null, h('div.bt', null, b.title), h('div.ba', null, meta || Core.baseName(b.p)), this.progressEl(b)));
       }
-      return h('button.book', Object.assign({ type: 'button', onclick: () => press.fired || this.open(b) }, press.attrs), this.coverEl(b, io), h('div.bt', null, b.title), h('div.ba', null, meta), this.progressEl(b));
+      return h('button.book', Object.assign({ type: 'button', onclick: () => press.fired || this.tap(b) }, press.attrs), this.coverEl(b, io), h('div.bt', null, b.title), h('div.ba', null, meta), this.progressEl(b));
     },
     continueCard(b, io) {
       const r = this.pos.get(b.p);
       const press = longPress(() => this.details(b));
-      return h('button.cont', Object.assign({ type: 'button', onclick: () => press.fired || this.open(b) }, press.attrs), this.coverEl(b, io),
+      return h('button.cont', Object.assign({ type: 'button', onclick: () => press.fired || this.tap(b) }, press.attrs), this.coverEl(b, io),
         h('div.cm', null, h('div.bt', null, b.title), h('div.ba', null, r.chapter || b.author || ''), h('div.pbar2', null, h('div', { style: `width:${Math.round(r.pct * 100)}%` }), h('span', null, Math.round(r.pct * 100) + '%')), h('div.ago', null, ago(r.t))));
     },
 
     open(b) { if (b.err && b.kind === 'epub') toast('This book may be damaged: ' + b.err, 'err', 4000); Reader.open(b); },
+    // tapping a book: open it, or (the default) show its details first so a stray tap doesn't open it
+    tap(b) { if (settings.tapOpens) this.open(b); else this.details(b); },
     async openPath(p) {
       let b = this.books.get(p);
       if (!b) b = { p, kind: /\.pdf$/i.test(p) ? 'pdf' : 'epub', title: Core.stripExt(Core.baseName(p)) };
@@ -310,7 +312,7 @@
         btn('Edit', () => { s.close(); Meta.edit(b); }, { icon: 'edit' }),
         st !== 'finished' ? btn('Mark as finished', async () => { const rec = Object.assign({}, r || {}, { pct: r ? r.pct : 1, finished: Date.now(), t: Date.now() }); await DB.put('pos', rec, b.p); this.pos.set(b.p, rec); s.close(); this.render(); }, { icon: 'check' }) : null,
         st !== 'unread' ? btn('Reset progress', async () => { if (!(await confirmBox('Reset progress?', 'Your place and bookmarks in this book will be cleared.', 'Reset', true))) return; await DB.del('pos', b.p); this.pos.delete(b.p); await Sync.reset(b.p); s.close(); this.render(); }, { icon: 'undo' }) : null,
-        btn('Read', () => { s.close(); this.open(b); }, { cls: 'primary', icon: 'book' })
+        btn(st === 'reading' ? 'Continue' : 'Read', () => { s.close(); this.open(b); }, { cls: 'primary', icon: 'book' })
       ].filter(Boolean), { small: true });
     },
 
@@ -328,6 +330,9 @@
     settingsSheet() {
       const body = h('div');
       const draw = () => body.replaceChildren(
+        h('div.fld', null, h('span.lbl', null, 'Tapping a book'),
+          UI.seg([['details', 'Shows its details, then Read'], ['open', 'Opens it straight away']], settings.tapOpens ? 'open' : 'details', v => { settings.tapOpens = v === 'open'; saveSettings(); }),
+          h('p.muted.small', null, 'Long-press always shows the details.')),
         h('div.sect', null, 'Book folders'),
         settings.folders.length ? h('div.folders', null, settings.folders.map(f => h('div.folder', null, icon('folder'), h('span.mono', null, f), h('button.icon-btn', { type: 'button', title: 'Remove folder', onclick: async () => { settings.folders = settings.folders.filter(x => x !== f); saveSettings(); draw(); await this.scan(true); } }, icon('x'))))) : h('p.muted', null, 'No folders yet.'),
         btn('Add folder', () => this.addFolder(), { icon: 'plus' }),
