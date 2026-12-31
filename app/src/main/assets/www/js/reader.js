@@ -16,7 +16,6 @@
       let synced = [];
       try { synced = await Sync.pull(entry.p); } catch (e) { synced = []; }
       const saved = (await DB.get('pos', entry.p)) || {};
-      if (synced.length && saved.from) setTimeout(() => toast(`Continuing from ${saved.from} · ${Math.round((saved.pct || 0) * 100)}%`, 'ok', 3500), 600);
       this.saved = saved;
       try {
         if (entry.kind === 'pdf') {
@@ -40,6 +39,7 @@
         toast('Could not open this book: ' + (gone ? Epub.WHY[404] : e.message) + '.' + (again ? ' The library is now up to date.' : ''), 'err', 7000);
         return;
       }
+      if (synced.length && saved.from) setTimeout(() => toast(`Continuing from ${saved.from} · ${Math.round((saved.pct || 0) * 100)}%`, 'ok', 3500), 600);
       this.titleEl.textContent = this.book.title || entry.title || Core.baseName(entry.p);
       this.setChrome(false);
       if (settings.keepAwake) Native.call('keepAwake', { on: true }).catch(() => {});
