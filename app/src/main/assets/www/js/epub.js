@@ -62,8 +62,18 @@
     }
     return { opf, opfPath, base: dirOf(opfPath), problem };
   }
+  // why a book can't be opened, by the status the file server answers with
+  const WHY = {
+    404: 'it isn’t where Biblio last saw it. It may have been renamed, moved or deleted',
+    422: 'the file is empty. It may not have finished copying or saving',
+    415: 'the file is damaged, or isn’t really an EPUB'
+  };
+  const zipInfo = path => fetch('/fs/zipinfo?p=' + encodeURIComponent(path));
+  async function isGone(path) { try { return (await zipInfo(path)).status === 404; } catch (e) { return false; } }
   async function entries(book) {
-    const info = await (await fetch('/fs/zipinfo?p=' + encodeURIComponent(book))).text();
+    const r = await zipInfo(book);
+    if (!r.ok) throw new Error(WHY[r.status] || 'the file could not be read');
+    const info = await r.text();
     return info.split('\n').map(l => l.slice(0, l.lastIndexOf('\t'))).filter(Boolean);
   }
   // write a correct container.xml (and mimetype) into the file so every reader can open it
@@ -212,5 +222,5 @@
     return Object.assign(md, { path: book, kind: 'epub', opfPath, base, items, spine, total, toc, cover: coverOf(opf, items), url: entry => url(book, entry) });
   }
 
-  window.Epub = { open, meta, url, resolve, dirOf, b64url, opfOf, all, first, fetchText, repair, CONTAINER };
+  window.Epub = { isGone, WHY, open, meta, url, resolve, dirOf, b64url, opfOf, all, first, fetchText, repair, CONTAINER };
 })();

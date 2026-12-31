@@ -32,8 +32,12 @@
           this.view.emit();
         }
       } catch (e) {
-        toast('Could not open this book: ' + e.message, 'err', 6000);
-        this.close();
+        const gone = await Epub.isGone(entry.p);
+        await this.close();
+        // drop the old entry and pick up a new name; the message goes last so the scan's own ones don't cover it
+        const again = gone && settings.folders.length > 0;
+        if (again) await Library.scan(true);
+        toast('Could not open this book: ' + (gone ? Epub.WHY[404] : e.message) + '.' + (again ? ' The library is now up to date.' : ''), 'err', 7000);
         return;
       }
       this.titleEl.textContent = this.book.title || entry.title || Core.baseName(entry.p);

@@ -187,7 +187,10 @@ http.createServer((req, res) => {
       return data ? send(res, 200, mimeOf(name), data) : send(res, 404, 'text/plain', 'not in book: ' + name);
     }
     if (u.pathname === '/fs/zipinfo') {
-      const z = zipIndex(u.searchParams.get('p'));
+      const zf = u.searchParams.get('p');
+      if (!fs.existsSync(zf)) return send(res, 404, 'text/plain', 'missing');
+      if (!fs.statSync(zf).size) return send(res, 422, 'text/plain', 'empty');
+      let z; try { z = zipIndex(zf); } catch (e) { return send(res, 415, 'text/plain', 'damaged'); }
       return send(res, 200, 'text/plain', [...z.entries].map(([k, v]) => `${k}\t${v.usize}`).join('\n'));
     }
     if (u.pathname === '/fs/pdfpage') {

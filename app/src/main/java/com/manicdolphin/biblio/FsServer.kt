@@ -18,7 +18,7 @@ import java.util.zip.ZipFile
  * Serves book data to the web UI through intercepted requests:
  *   /fs/raw?p=PATH                    the file itself (Range supported)
  *   /fs/book/<ID>/<entry path>        a file inside an EPUB (ID = base64url of the EPUB's path), so relative links work
- *   /fs/zipinfo?p=PATH                "name\tsize" lines for every entry in an EPUB
+ *   /fs/zipinfo?p=PATH                "name\tsize" lines for every entry in an EPUB, or a status saying why not
  *   /fs/pdfpage?p=PATH&i=N&w=PX       page N of a PDF rendered to JPEG, PX wide
  */
 object FsServer {
@@ -74,8 +74,11 @@ object FsServer {
             mapOf("Cache-Control" to "max-age=3600", "Content-Length" to bytes.size.toString()), ByteArrayInputStream(bytes))
     }
 
+    // 404 = not there, 422 = empty, 415 = not a readable zip, so the page can say which
     private fun zipInfo(f: File): WebResourceResponse {
-        val z = zip(f)
+        if (!f.exists()) return text(404, "missing")
+        if (f.length() == 0L) return text(422, "empty")
+        val z = try { zip(f) } catch (e: java.util.zip.ZipException) { return text(415, "damaged") }
         val sb = StringBuilder()
         synchronized(this) { for (e in z.entries()) if (!e.isDirectory) sb.append(e.name).append('\t').append(e.size).append('\n') }
         return WebResourceResponse("text/plain", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(sb.toString().toByteArray()))
