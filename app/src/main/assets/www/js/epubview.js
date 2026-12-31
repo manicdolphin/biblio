@@ -97,6 +97,7 @@
       if (this.paged) {
         css.push(`html{height:${H}px!important;width:${W}px!important;overflow:hidden!important;}`);
         css.push(`body{margin:0!important;padding:${v}px ${m}px!important;box-sizing:border-box!important;height:${H}px!important;width:${W}px!important;max-width:none!important;column-width:${colW}px!important;column-count:auto!important;column-gap:${gap}px!important;column-fill:auto!important;overflow:visible!important;}`);
+        css.push(`html::after{content:''!important;display:block!important;position:absolute!important;top:0!important;left:var(--bib-end,0px)!important;width:1px!important;height:1px!important;margin:0!important;padding:0!important;border:0!important;visibility:hidden!important;pointer-events:none!important;}`);
         css.push(`img,svg,video,figure{max-width:100%!important;max-height:${H - 2 * v - 4}px!important;break-inside:avoid!important;page-break-inside:avoid!important;}`);
         css.push(`img{height:auto;object-fit:contain;}`);
       } else {
@@ -179,9 +180,12 @@
     paginate() {
       if (!this.doc) return;
       if (this.paged) {
-        const W = this.W;
-        const sw = this.se.scrollWidth;
-        this.pages = Math.max(1, Math.ceil((sw - 2) / W));
+        const W = this.W, root = this.doc.documentElement;
+        // The columns stop where the text does, one margin (or an empty second column) short of a full last page, and the
+        // browser won't scroll past that, so the last page sat too far right. An invisible marker at the true end makes room.
+        root.style.removeProperty('--bib-end');
+        this.pages = Math.max(1, Math.ceil((this.se.scrollWidth - 2) / W));
+        root.style.setProperty('--bib-end', (this.pages * W - 1) + 'px');
       } else this.pages = 1;
     }
 
@@ -232,7 +236,8 @@
       if (this.paged) {
         const x = rect.left + this.se.scrollLeft + 1;
         const p = Math.max(0, Math.min(this.pages - 1, Math.floor(x / this.W)));
-        if (p !== this.page) { this.goPage(p, quiet); return true; }
+        // after a fold or a font change the page number can stay the same while its place has moved
+        if (p !== this.page || Math.abs(this.se.scrollLeft - p * this.W) > 1) { this.goPage(p, quiet); return true; }
         return false;
       }
       const top = rect.top, bot = rect.bottom;
