@@ -12,7 +12,7 @@
   const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
   const L = {
-    books: new Map(), pos: new Map(), urls: new Map(), q: '',
+    books: new Map(), pos: new Map(), urls: new Map(), q: '', byAuthor: '', bySeries: '',
 
     async init() {
       await Sync.init();
@@ -176,6 +176,14 @@
       const f = settings.filter;
       if (f === 'epub' || f === 'pdf') list = list.filter(b => b.kind === f);
       else if (f !== 'all') list = list.filter(b => this.state(b) === f);
+      // the author and series filters; a name that has left the library (edited away) clears itself
+      const all = [...this.books.values()];
+      if (this.byAuthor && !all.some(b => Names.has(b, 'author', this.byAuthor))) this.byAuthor = '';
+      if (this.bySeries && !all.some(b => Names.has(b, 'series', this.bySeries) && (!this.byAuthor || Names.has(b, 'author', this.byAuthor)))) this.bySeries = '';
+      this.pool = list;
+      if (this.byAuthor) list = list.filter(b => Names.has(b, 'author', this.byAuthor));
+      this.authorPool = list;
+      if (this.bySeries) list = list.filter(b => Names.has(b, 'series', this.bySeries));
       const last = b => { const r = this.pos.get(b.p); return r ? r.t : 0; };
       const sorts = {
         recent: (a, b) => (last(b) - last(a)) || (b.added - a.added),
@@ -191,7 +199,7 @@
       const serKey = b => String(b.series || '').trim().replace(/^(the|a|an)\s+/i, '');
       const pub = b => { const m = String(b.date || '').match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/) || String(b.date || '').match(/(\d{4})/); return m && +m[1] >= 1000 ? m.slice(1).map(x => x || '00').join('') : ''; };
       const pubCmp = (a, b, dir) => { const x = pub(a), y = pub(b); if (!x || !y) return (!x) - (!y) || coll.compare(a.title, b.title); return (x < y ? -dir : x > y ? dir : 0) || coll.compare(a.title, b.title); };
-      return list.sort(sorts[settings.sort] || sorts.recent);
+      return list.sort(this.bySeries && this.bySeries !== Names.NONE ? sorts.series : sorts[settings.sort] || sorts.recent); // one series: always in book order
     },
     groups(list) {
       const g = settings.group;
@@ -225,7 +233,14 @@
         return;
       }
       const list = this.visible();
-      const recent = !this.q && settings.filter === 'all' ? [...this.books.values()].filter(b => { const r = this.pos.get(b.p); return r && !r.finished; }).sort((a, b) => this.pos.get(b.p).t - this.pos.get(a.p).t).slice(0, 12) : [];
+      const nameBtn = kind => {
+        const key = kind === 'author' ? 'byAuthor' : 'bySeries', v = this[key], pool = kind === 'author' ? this.pool : this.authorPool;
+        const label = !v ? (kind === 'author' ? 'All authors' : 'All series') : v === Names.NONE ? (kind === 'author' ? 'No author given' : 'Not in a series') : v;
+        return h('button.namebtn' + (v ? '.on' : ''), { type: 'button', 'aria-label': `${kind === 'author' ? 'Author' : 'Series'}: ${label}`, onclick: () =>
+          Names.choose(kind, Names.list(kind, pool), pool.filter(b => Names.has(b, kind, Names.NONE)).length, v, x => { this[key] = x; this.render(); }) }, h('span', null, label), icon('down'));
+      };
+      const named = this.byAuthor || this.bySeries;
+      const recent = !this.q && !named && settings.filter === 'all' ? [...this.books.values()].filter(b => { const r = this.pos.get(b.p); return r && !r.finished; }).sort((a, b) => this.pos.get(b.p).t - this.pos.get(a.p).t).slice(0, 12) : [];
       const counts = { reading: 0, unread: 0, finished: 0 };
       this.books.forEach(b => counts[this.state(b)]++);
       const filters = [['all', `All ${this.books.size}`], ['reading', `Reading ${counts.reading}`], ['unread', `Unread ${counts.unread}`], ['finished', `Finished ${counts.finished}`], ['epub', 'EPUB'], ['pdf', 'PDF']];
@@ -242,6 +257,7 @@
           h('button.icon-btn', { type: 'button', title: 'Library settings', onclick: () => this.settingsSheet() }, icon('gear'))),
         h('div.libtools', null,
           h('div.chips.filters', null, filters.map(([k, l]) => h('button.chip' + (settings.filter === k ? '.on' : ''), { type: 'button', onclick: () => { settings.filter = k; saveSettings(); this.render(); } }, l))),
+          h('div.names', null, nameBtn('author'), nameBtn('series'), named ? h('button.icon-btn', { type: 'button', title: 'Show all authors and series', onclick: () => { this.byAuthor = this.bySeries = ''; this.render(); } }, icon('x')) : null),
           h('div.toolrow', null,
             seg([['all', 'All'], ['authors', 'Authors'], ['series', 'Series'], ['folders', 'Folders']], settings.group, v => { settings.group = v; saveSettings(); this.render(); }),
             h('select.sortsel', { onchange: ev => { settings.sort = ev.target.value; saveSettings(); this.render(); }, 'aria-label': 'Sort' }, [['recent', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['series', 'Series'], ['added', 'Added'], ['published', 'Published (oldest)'], ['publishedNew', 'Published (newest)']].map(([v, l]) => h('option', { value: v, selected: settings.sort === v }, l))))),

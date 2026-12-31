@@ -336,3 +336,27 @@ body.reading #libView { visibility: hidden; }
 .bbook .bt { font-weight: 600; }
 .bsel { float: right; display: inline-flex; gap: 6px; }
 .enav .edited { color: var(--acc, #d9a35b); }
+
+/* author and series lists */
+.names { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+.namebtn { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 40px; padding: 0 10px 0 12px; background: var(--bg3); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; color: var(--fg2); cursor: pointer; }
+.namebtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.namebtn.on { color: var(--fg); border-color: var(--acc); font-weight: 600; }
+.namebtn .ic { width: 16px; height: 16px; flex: none; }
+.namelist { margin-top: 8px; }
+.namerow { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 6px 10px; background: none; border: 0; border-radius: 8px; text-align: left; font-size: 15px; color: var(--fg); cursor: pointer; }
+.namerow:active { background: var(--bg4); }
+.namerow.on { background: var(--accbg); font-weight: 600; }
+.namerow .n { color: var(--fg3); font-size: 13px; flex: none; }
+.combo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.combo input { width: 100%; min-width: 0; }
+.combo-arrow { width: 44px; min-height: 40px; display: grid; place-items: center; background: var(--bg3); border: 1px solid var(--line2); border-radius: 8px; cursor: pointer; }
+.combo-arrow .ic { width: 18px; height: 18px; }
+.combo-arrow[aria-expanded=true] .ic { transform: rotate(180deg); }
+.combo-list { grid-column: 1 / -1; max-height: 264px; overflow-y: auto; overscroll-behavior: contain; background: var(--bg3); border: 1px solid var(--line2); border-radius: 10px; padding: 4px; }
+.combo-list p { margin: 8px; }
+.combo-h { padding: 8px 10px 2px; font-size: 12px; color: var(--fg3); }
+.row2.top { align-items: flex-start; }
+.brow.top { align-items: flex-start; }
+.brow.top > input[type=checkbox] { margin: 30px 0 0; }
+@media (max-width: 560px) { .row2.top { flex-wrap: wrap; } .row2.top > .grow { flex: 1 0 100%; } }

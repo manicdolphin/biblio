@@ -278,12 +278,24 @@
     const coverPh = h('div.ecover-ph', { hidden: !!curCover }, 'No cover');
     const inp = (v, attrs) => h('input', Object.assign({ type: 'text', value: v || '' }, attrs || {}));
     const F = {
-      title: inp(b.title), author: inp(b.author, { placeholder: 'Several authors: separate with &' }), authorSort: inp(b.authorSort, { placeholder: 'Surname, First names' }),
+      title: inp(b.title), author: inp(b.author && b.author === b.authorSort ? b.author : Names.split(b.author).join(' & '), { placeholder: 'Several authors: separate with &' }), authorSort: inp(b.authorSort, { placeholder: 'Surname, First names' }),
       series: inp(b.series), seriesIndex: inp(b.seriesIndex != null ? b.seriesIndex : '', { inputmode: 'decimal' }), publisher: inp(b.publisher), date: inp(b.date, { placeholder: 'YYYY or YYYY-MM-DD' }),
       lang: inp(b.lang, { placeholder: 'en' }), isbn: inp(b.isbn, { inputmode: 'numeric' }), subjects: inp((b.subjects || []).join(', '), { placeholder: 'Comma separated' }),
       description: h('textarea', { rows: 5 }, b.description || '')
     };
     F.author.addEventListener('change', () => { if (!F.authorSort.value.trim() || F.authorSort.dataset.auto) { F.authorSort.value = surnameFirst(F.author.value.split(/\s*&\s*/)[0]); F.authorSort.dataset.auto = '1'; } changed(); });
+    // drop-downs of names already in the library: the same folder (and for series, the same author) first
+    const libBooks = () => [...Library.books.values()], dir = Core.dirName(b.p);
+    const authorBox = Names.combo(F.author, 'author', () => Names.list('author', libBooks(), x => Core.dirName(x.p) === dir), () => {
+      F.authorSort.value = Names.sortName(Names.split(F.author.value)[0], libBooks()); F.authorSort.dataset.auto = '1';
+      F.authorSort.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const seriesBox = Names.combo(F.series, 'series', () => { const au = Names.split(F.author.value); return Names.list('series', libBooks(), x => (au.length ? Names.split(x.author).some(a => au.includes(a)) : Core.dirName(x.p) === dir)); }, name => {
+      const n = F.seriesIndex.value.trim() ? null : Names.nextNumber(name, libBooks(), b.p);
+      if (n == null) return;
+      F.seriesIndex.value = n; F.seriesIndex.dispatchEvent(new Event('input', { bubbles: true }));
+      toast(`Numbered ${n}, the next in the series. Change it if that’s wrong.`, '', 4000);
+    });
     const renameCk = h('input', { type: 'checkbox', checked: !!settings.renameOnSave, onchange: () => { settings.renameOnSave = renameCk.checked; saveSettings(); } });
     const renameL = h('div.mono.small.muted');
     const values = () => ({
@@ -343,8 +355,8 @@
           btn('Gallery', () => fileIn.click(), { icon: 'image', cls: 'small' }),
           btn('Find cover', () => coverSearch(values(), c => { cover = c; showCover(); }), { icon: 'search', cls: 'small' })),
         h('div.efields', null,
-          field('Title', F.title), field('Author', F.author), field('Sort author as', F.authorSort),
-          h('div.row2', null, h('div.grow', null, field('Series', F.series)), h('div.idx', null, field('Number', F.seriesIndex))))),
+          field('Title', F.title), field('Author', authorBox), field('Sort author as', F.authorSort),
+          h('div.row2.top', null, h('div.grow', null, field('Series', seriesBox)), h('div.idx', null, field('Number', F.seriesIndex))))),
       btn('From file name', () => {
         const got = parseName(settings.parsePattern || '%author% - %title%', b.p);
         if (!got) { toast(`“${Core.baseName(b.p)}” doesn’t match the pattern ${settings.parsePattern || '%author% - %title%'}. Change it in Library settings → Details from file names.`, 'err', 6000); return; }
@@ -429,7 +441,13 @@
       const inp = h('input', { type: 'text', value: v || '', placeholder: v === null ? 'Different in each — leave unticked to keep' : ph, oninput: () => { ck.checked = true; on[k] = true; draw(); } });
       ck.onchange = () => { on[k] = ck.checked; draw(); };
       F[k] = inp;
-      return h('div.brow', null, ck, h('label.fld.grow', null, h('span.lbl', null, label), inp));
+      // drop-downs of names already in the library: the books being edited and their folders first
+      const lib = () => [...Library.books.values()], dirs = new Set(books.map(x => Core.dirName(x.p)));
+      const near = x => dirs.has(Core.dirName(x.p));
+      const box = k === 'author' ? Names.combo(inp, 'author', () => Names.list('author', lib(), near), () => {
+        F.authorSort.value = Names.sortName(Names.split(inp.value)[0], lib()); F.authorSort.dispatchEvent(new Event('input', { bubbles: true }));
+      }) : k === 'series' ? Names.combo(inp, 'series', () => { const au = new Set(on.author ? Names.split(F.author.value) : books.flatMap(x => Names.split(x.author))); return Names.list('series', lib(), x => (au.size ? Names.split(x.author).some(a => au.has(a)) : near(x))); }) : inp;
+      return h('div.brow' + (box === inp ? '' : '.top'), null, ck, h('label.fld.grow', null, h('span.lbl', null, label), box));
     });
     F.author.addEventListener('change', () => { if (on.author && !on.authorSort) { F.authorSort.value = surnameFirst(F.author.value.split(/\s*&\s*/)[0]); on.authorSort = true; rows[1].querySelector('input[type=checkbox]').checked = true; draw(); } });
     let numMode = 'keep', numFrom = 1;
