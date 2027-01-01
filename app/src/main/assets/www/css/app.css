@@ -360,3 +360,5 @@ body.reading #libView { visibility: hidden; }
 .brow.top { align-items: flex-start; }
 .brow.top > input[type=checkbox] { margin: 30px 0 0; }
 @media (max-width: 560px) { .row2.top { flex-wrap: wrap; } .row2.top > .grow { flex: 1 0 100%; } }
+.btn.goodreads { margin-left: 8px; }
+.dmeta .btn.goodreads { margin: 8px 0 0; align-self: flex-start; justify-self: start; width: auto; }

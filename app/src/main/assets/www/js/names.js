@@ -97,5 +97,13 @@
     return wrap;
   }
 
-  window.Names = { NONE, split, list, has, sortName, nextNumber, choose, combo };
+  // Goodreads in the browser, searching for the title and first author. Not the ISBN: an e-book's own often isn't listed there.
+  function goodreads(title, author) {
+    const t = String(title || '').replace(/\s*[(\[][^)\]]*[)\]]/g, ' ').replace(/\s+/g, ' ').trim() || String(title || '').trim();
+    const q = [t, split(author)[0]].filter(Boolean).join(' ');
+    if (!q) { UI.toast('Fill in a title or author first'); return; }
+    Native.call('openUrl', { url: 'https://www.goodreads.com/search?q=' + encodeURIComponent(q) });
+  }
+
+  window.Names = { goodreads, NONE, split, list, has, sortName, nextNumber, choose, combo };
 })();

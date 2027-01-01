@@ -367,6 +367,7 @@
         changed(); toast('Filled in from the file name — check and Save', 'ok');
       }, { icon: 'file2tag' }),
       btn('Look up details online', () => lookupSheet(values(), r => { fill(r); if (r.cover && !cover) fetchImage(r.cover).then(c => { cover = c; showCover(); }).catch(() => {}); }), { icon: 'globe' }),
+      btn('Goodreads', () => Names.goodreads(F.title.value, F.author.value), { icon: 'globe', cls: 'goodreads' }),
       h('div.row2', null, h('div.grow', null, field('Publisher', F.publisher)), h('div.grow', null, field('Published', F.date))),
       h('div.row2', null, h('div.grow', null, field('ISBN', F.isbn)), h('div.idx', null, field('Language', F.lang))),
       field('Subjects / tags', F.subjects),
