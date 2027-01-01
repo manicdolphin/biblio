@@ -11,8 +11,8 @@ android {
         applicationId = "com.manicdolphin.biblio"
         minSdk = 30
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.19"
+        versionCode = 21
+        versionName = "1.20"
     }
     // Fixed key so each new build installs as an update.
     signingConfigs {

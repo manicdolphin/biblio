@@ -220,7 +220,7 @@
     },
 
     // ---------------------------------------------------------------- rendering
-    render() {
+    render(searching) {
       const root = $('#libView');
       const io = this.io || (this.io = new IntersectionObserver(es => es.forEach(async e => {
         if (!e.isIntersecting) return;
@@ -245,13 +245,18 @@
       this.books.forEach(b => counts[this.state(b)]++);
       const filters = [['all', `All ${this.books.size}`], ['reading', `Reading ${counts.reading}`], ['unread', `Unread ${counts.unread}`], ['finished', `Finished ${counts.finished}`], ['epub', 'EPUB'], ['pdf', 'PDF']];
       const card = b => this.card(b, io);
-      const sections = this.groups(list).map(([title, items]) => h('section.shelf', null,
+      const shelf = ([title, items], cards) => h('section.shelf', null,
         title ? h('h2.shelf-t', null, title, h('span.n', null, String(items.length))) : null,
-        h(settings.view === 'list' ? 'div.rows' : 'div.grid', null, items.map(card))));
-      root.replaceChildren(
-        h('div.libhead', null,
+        h(settings.view === 'list' ? 'div.rows' : 'div.grid', null, cards.map(card)));
+      // never replace the search box while it's being typed in: that loses letters
+      const oldHead = root.querySelector('.libhead'), typing = oldHead && oldHead.contains(document.activeElement) && document.activeElement.matches('input');
+      const shelves = h('div.shelves');
+      if (this._more) { this._more.disconnect(); this._more = null; }
+      if (searching) this.fillAsNeeded(shelves, this.groups(list), shelf, card); else shelves.append(...this.groups(list).map(g => shelf(g, g[1])));
+      const parts = [
+        typing ? oldHead : h('div.libhead', null,
           h('div.brand', null, icon('book'), h('span', null, 'Biblio')),
-          h('div.search', null, icon('search'), h('input', { type: 'search', placeholder: 'Search title, author, series', value: this.q, oninput: ev => { this.q = ev.target.value; clearTimeout(this._qt); this._qt = setTimeout(() => this.renderKeepFocus(), 180); } })),
+          h('div.search', null, icon('search'), h('input', { type: 'search', placeholder: 'Search title, author, series', value: this.q, oninput: ev => { this.q = ev.target.value; clearTimeout(this._qt); this._qt = setTimeout(() => this.renderSearch(), 200); } })),
           h('button.icon-btn', { type: 'button', title: settings.view === 'grid' ? 'List view' : 'Grid view', onclick: () => { settings.view = settings.view === 'grid' ? 'list' : 'grid'; saveSettings(); this.render(); } }, icon(settings.view === 'grid' ? 'list' : 'grid')),
           h('button.icon-btn', { type: 'button', title: 'Rescan folders', onclick: () => this.scan() }, icon('refresh')),
           h('button.icon-btn', { type: 'button', title: 'Library settings', onclick: () => this.settingsSheet() }, icon('gear'))),
@@ -262,9 +267,34 @@
             seg([['all', 'All'], ['authors', 'Authors'], ['series', 'Series'], ['folders', 'Folders']], settings.group, v => { settings.group = v; saveSettings(); this.render(); }),
             h('select.sortsel', { onchange: ev => { settings.sort = ev.target.value; saveSettings(); this.render(); }, 'aria-label': 'Sort' }, [['recent', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['series', 'Series'], ['added', 'Added'], ['published', 'Published (oldest)'], ['publishedNew', 'Published (newest)']].map(([v, l]) => h('option', { value: v, selected: settings.sort === v }, l))))),
         recent.length ? h('section.continue', null, h('h2.shelf-t', null, 'Continue reading'), h('div.strip', null, recent.map(b => this.continueCard(b, io)))) : null,
-        list.length ? h('div.shelves', null, sections) : h('p.muted.pad', null, this.q ? `No books match “${this.q}”.` : 'No books here.'));
+        list.length ? shelves : h('p.muted.pad', null, this.q ? `No books match “${this.q}”.` : 'No books here.')
+      ].filter(Boolean);
+      if (typing) { while (oldHead.nextSibling) oldHead.nextSibling.remove(); root.append(...parts.slice(1)); } else root.replaceChildren(...parts);
     },
-    renderKeepFocus() { const pos = document.activeElement && document.activeElement.selectionStart; this.render(); const i = $('#libView .search input'); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } } },
+    // while searching, draw a screenful or two and add more as the end comes near, so thousands of books don't hold up typing
+    fillAsNeeded(el, groups, shelf, card) {
+      const STEP = 60, end = h('div', { style: 'height:1px' });
+      let g = 0, i = 0, box = null;
+      const add = () => {
+        let n = STEP;
+        while (n > 0 && g < groups.length) {
+          const items = groups[g][1], some = items.slice(i, i + n);
+          if (!i) { const s = shelf(groups[g], some); box = s.lastElementChild; end.before(s); } else box.append(...some.map(card));
+          n -= some.length; i += some.length;
+          if (i >= items.length) { g++; i = 0; }
+        }
+        return g < groups.length;
+      };
+      el.append(end);
+      if (!add()) { end.remove(); return; }
+      this._more = new IntersectionObserver(es => {
+        if (!es.some(e => e.isIntersecting)) return;
+        this._more.unobserve(end);
+        if (add()) this._more.observe(end); else { this._more.disconnect(); end.remove(); }
+      }, { root: $('#libView'), rootMargin: '1500px' });
+      this._more.observe(end);
+    },
+    renderSearch() { this.render(true); $('#libView').scrollTop = 0; },
 
     coverEl(b, io) {
       const el = h('div.cover', { 'data-p': b.p, style: `--c:${hue(b.title)}` }, h('div.ph', null, h('div.ph-t', null, b.title), h('div.ph-a', null, b.author || '')));
